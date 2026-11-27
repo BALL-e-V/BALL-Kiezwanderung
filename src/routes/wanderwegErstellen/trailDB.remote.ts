@@ -38,6 +38,8 @@ export const saveTrail = command(
     endLat: v.pipe(v.number(), v.minValue(-90), v.maxValue(90)),
     endLng: v.pipe(v.number(), v.minValue(-180), v.maxValue(180)),
     published: v.boolean(),
+    isRally: v.boolean(),
+    isPublishedRally: v.boolean(),
     waypoints: v.array(
       v.tuple([
         v.pipe(v.number(), v.minValue(-90), v.maxValue(90)),
@@ -80,6 +82,8 @@ export const saveTrail = command(
           editor: user.id,
           length: data.length,
           published: data.published,
+          isRalley: data.isRally,
+          publishedRalley: data.isPublishedRally,
         };
       } else {
         const { directions, reverseDirections } = await formatDirections(
@@ -109,6 +113,8 @@ export const saveTrail = command(
           neBoundLat: data.neBoundLat,
           neBoundLng: data.neBoundLng,
           published: data.published,
+          isRalley: data.isRally,
+          publishedRalley: data.isPublishedRally,
           districts: data.districts,
         };
       }
@@ -139,6 +145,8 @@ export const saveTrail = command(
                 length: data.length,
                 trail: null,
                 published: data.published,
+                isRalley: data.isRally,
+                publishedRalley: data.isPublishedRally,
               })
               .where(eq(hikingTrails.id, data.id));
           } catch (error) {
@@ -175,6 +183,8 @@ export const saveTrail = command(
                 neBoundLng: data.neBoundLng,
                 districts: data.districts,
                 published: data.published,
+                isRalley: data.isRally,
+                publishedRalley: data.isPublishedRally,
               })
               .where(eq(hikingTrails.id, data.id));
           } catch (error) {
@@ -191,6 +201,8 @@ export const saveTrail = command(
               description: data.description,
               editor: user.id, //change the editor instead of the author
               published: data.published,
+              isRalley: data.isRally,
+              publishedRalley: data.isPublishedRally,
             })
             .where(eq(hikingTrails.id, data.id));
         } catch (error) {
@@ -211,6 +223,8 @@ export const allTrails = query(async () => {
         created: hikingTrails.created,
         updated: hikingTrails.updated,
         published: hikingTrails.published,
+        publishedRalley: hikingTrails.publishedRalley,
+        isRalley: hikingTrails.isRalley,
         author: user.name,
         editor: editor.name,
       })
@@ -254,6 +268,8 @@ export const getTrail = command(v.string(), async (trailId) => {
         length: hikingTrails.length,
         primaryPoi: hikingTrails.primaryPoi,
         published: hikingTrails.published,
+        isRalley: hikingTrails.isRalley,
+        publishedRalley: hikingTrails.publishedRalley,
         author: user.name,
         editor: editor.name,
       })
@@ -284,6 +300,11 @@ export const getTrailPOIs = command(v.string(), async (trailId) => {
         editor: editor.name,
         position1: trailsToPoi.position1,
         position2: trailsToPoi.position2,
+        questionType: trailsToPoi.questionType,
+        questionText: trailsToPoi.questionText,
+        answerOptions: trailsToPoi.answerOptions,
+        answer: trailsToPoi.answer,
+        connectedMarker: trailsToPoi.connectedMarker,
       })
       .from(trailsToPoi)
       .leftJoin(poi, eq(trailsToPoi.poiId, poi.id))

@@ -41,6 +41,8 @@ export const hikingTrails = mysqlTable(
     endLat: double(),
     endLng: double(),
     published: boolean().default(false).notNull(),
+    isRalley: boolean().default(false).notNull(),
+    publishedRalley: boolean().default(false).notNull(),
   },
   (table) => [index("titleIdx").on(table.title)],
 );
@@ -77,6 +79,11 @@ export const trailsToPoi = mysqlTable(
     poiId: varchar("poiId", { length: 191 }).notNull(),
     position1: smallint(), //positions of the closest point in the trail arrays
     position2: smallint(),
+    questionType: varchar({ length: 32 }),
+    questionText: text(),
+    answerOptions: json(),
+    answer: float(),
+    connectedMarker: smallint(),
   },
   (t) => [primaryKey({ columns: [t.trailId, t.poiId] })],
 );

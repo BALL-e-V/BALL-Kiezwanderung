@@ -8,6 +8,8 @@
     created: string;
     updated?: string;
     published: boolean;
+    publishedRalley: boolean;
+    isRalley: boolean;
   };
 
   interface Props {

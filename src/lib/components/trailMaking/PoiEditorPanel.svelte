@@ -18,6 +18,7 @@
     loadingTrail: number;
     onSetPrimaryPoi: (poiId: string) => void;
     creatingPoi: boolean;
+    isRally: boolean;
   }
 
   let {
@@ -35,6 +36,7 @@
     loadingTrail,
     creatingPoi,
     showPoiEditor = $bindable(),
+    isRally,
   }: Props = $props();
 
   type SortCriteria =
@@ -48,6 +50,14 @@
   let sortAscending = $state(true);
   let hasCamera = $state(true);
   let cameraInput = $state<HTMLInputElement | null>(null);
+  let newAnswerOption = $state<string>("");
+  let selectedAnswerOption = $derived.by(() => {
+    if (isRally) {
+      if (poiList[heroPoi].questionType == "slider") {
+      }
+    }
+    return -1;
+  });
 
   onMount(() => {
     if (
@@ -145,6 +155,38 @@
       onUpload(content, name, heroPoi);
     }
   }
+
+  function checkValidStepsize() {
+    const stepcount =
+      (Number(poiList[heroPoi].answerOptions[1]) -
+        Number(poiList[heroPoi].answerOptions[0])) /
+      Number(poiList[heroPoi].answerOptions[2]);
+    const remainder = stepcount - Math.round(stepcount);
+    console.log(remainder);
+    return (
+      Number(poiList[heroPoi].answerOptions[2]) <
+        3 *
+          (Number(poiList[heroPoi].answerOptions[1]) -
+            Number(poiList[heroPoi].answerOptions[0])) &&
+      0 < Number(poiList[heroPoi].answerOptions[2]) &&
+      0 == Math.round(remainder * 10000)
+    );
+  }
+
+  function adjustAnswerForRange() {
+    if (
+      checkValidStepsize() &&
+      0 <
+        Number(poiList[heroPoi].answerOptions[1]) -
+          Number(poiList[heroPoi].answerOptions[0])
+    ) {
+      poiList[heroPoi].answer =
+        Math.round(
+          Number(selectedAnswerOption) -
+            Number(poiList[heroPoi].answerOptions[0]),
+        ) / Number(poiList[heroPoi].answerOptions[2]);
+    }
+  }
 </script>
 
 {#if showPoiEditor && heroPoi >= 0 && poiList[heroPoi]}
@@ -172,9 +214,171 @@
       id="poiDescription"
       class="block"
       bind:value={poiList[heroPoi].description}
-      onchange={() => onSceduleSave(heroPoi)}
-    ></textarea>
+      onchange={() => onSceduleSave(heroPoi)}></textarea>
   </div>
+  {#if isRally}
+    <label for="poiQuestionType">Fragetyp:</label>
+    <select
+      id="poiQuestionType"
+      bind:value={poiList[heroPoi].questionType}
+      onchange={() => {
+        if (poiList[heroPoi].questionType == "slider") {
+          poiList[heroPoi].answerOptions = ["", "", ""];
+        }
+        onSceduleSave(heroPoi);
+      }}
+    >
+      <option value="radio">Multiple Choice</option>
+      <option value="select">Dropdown Auswahl</option>
+      <option value="slider">Slider</option></select
+    >
+    {#if poiList[heroPoi].questionType == "radio"}
+      <label for="poiQuestionText"
+        >Frage:
+        <input type="text" bind:value={poiList[heroPoi].questionText} /></label
+      >
+      <label for="poiQuestionOptions"
+        ><button
+          onpointerdown={() => {
+            poiList[heroPoi].answerOptions.push(newAnswerOption);
+            newAnswerOption = "";
+            onSceduleSave(heroPoi);
+          }}>Antwortoption hinzufügen</button
+        >
+        <input
+          type="text"
+          bind:value={newAnswerOption}
+          onkeypress={(e) => {
+            if (e.key === "Enter" && newAnswerOption.trim() !== "") {
+              poiList[heroPoi].answerOptions.push(newAnswerOption);
+              newAnswerOption = "";
+              onSceduleSave(heroPoi);
+            }
+          }}
+        /></label
+      >
+      {#each poiList[heroPoi].answerOptions as option, index}
+        <input
+          type="radio"
+          name="answerOption"
+          bind:group={selectedAnswerOption}
+          value={index}
+        />
+        <input
+          type="text"
+          bind:value={poiList[heroPoi].answerOptions[index]}
+          onchange={() => onSceduleSave(heroPoi)}
+        />
+      {/each}
+      <button
+        onpointerdown={() => {
+          if (poiList[heroPoi].answerOptions.length > 0) {
+            poiList[heroPoi].answerOptions.splice(selectedAnswerOption, 1);
+            selectedAnswerOption = 0;
+            onSceduleSave(heroPoi);
+          }
+        }}>Ausgewählte Antwortoption entfernen</button
+      >
+      <button
+        onpointerdown={() => {
+          poiList[heroPoi].answer = selectedAnswerOption;
+        }}>Ausgewählte Antwort als Korrekt markieren</button
+      >
+    {:else if poiList[heroPoi].questionType == "select"}
+      <label for="poiQuestionText"
+        >Frage:
+        <input type="text" bind:value={poiList[heroPoi].questionText} /></label
+      >
+      <label for="poiQuestionOptions"
+        ><button
+          onpointerdown={() => {
+            poiList[heroPoi].answerOptions.push(newAnswerOption);
+            newAnswerOption = "";
+            onSceduleSave(heroPoi);
+          }}>Antwortoption hinzufügen</button
+        >
+        <input
+          type="text"
+          bind:value={newAnswerOption}
+          onkeypress={(e) => {
+            if (e.key === "Enter" && newAnswerOption.trim() !== "") {
+              poiList[heroPoi].answerOptions.push(newAnswerOption);
+              newAnswerOption = "";
+              onSceduleSave(heroPoi);
+            }
+          }}
+        /></label
+      >
+      <select bind:value={selectedAnswerOption}>
+        {#each poiList[heroPoi].answerOptions as text, index}
+          <option>
+            <input
+              type="text"
+              bind:value={poiList[heroPoi].answerOptions[index]}
+              onchange={() => onSceduleSave(heroPoi)}
+            />{text}</option
+          >
+        {/each}
+      </select>
+
+      <button
+        onpointerdown={() => {
+          if (poiList[heroPoi].answerOptions.length > 0) {
+            poiList[heroPoi].answerOptions.splice(selectedAnswerOption, 1);
+            selectedAnswerOption = 0;
+            onSceduleSave(heroPoi);
+          }
+        }}>Ausgewählte Antwortoption entfernen</button
+      >
+      <button
+        onpointerdown={() => {
+          poiList[heroPoi].answer = selectedAnswerOption;
+        }}>Ausgewählte Antwort als Korrekt markieren</button
+      >
+    {:else if poiList[heroPoi].questionType == "slider"}
+      <label>
+        {Number(poiList[heroPoi].answerOptions[0]) <
+        Number(poiList[heroPoi].answerOptions[1])
+          ? "Minimum"
+          : "Minimum kleiner als Maximum wählen"}
+        <input
+          type="number"
+          step={Number(poiList[heroPoi].answerOptions[2])}
+          bind:value={poiList[heroPoi].answerOptions[0]}
+        /></label
+      >
+      <label
+        >{Number(poiList[heroPoi].answerOptions[1]) >
+        Number(poiList[heroPoi].answerOptions[0])
+          ? "Maximum"
+          : "Maximum größer als Minimum wählen"}
+        <input
+          type="number"
+          step={Number(poiList[heroPoi].answerOptions[2])}
+          bind:value={poiList[heroPoi].answerOptions[1]}
+        /></label
+      >
+      <label
+        >{checkValidStepsize()
+          ? "Schrittgröße"
+          : "Valide Schrittgöße wählen"}<input
+          type="number"
+          bind:value={poiList[heroPoi].answerOptions[2]}
+        /></label
+      >
+      {#if Number(poiList[heroPoi].answerOptions[0]) < Number(poiList[heroPoi].answerOptions[1]) && checkValidStepsize()}
+        <label
+          >Antwort:{poiList[heroPoi].answer}
+          <input
+            type="range"
+            min={Number(poiList[heroPoi].answerOptions[0])}
+            max={Number(poiList[heroPoi].answerOptions[1])}
+            step={Number(poiList[heroPoi].answerOptions[2])}
+            bind:value={poiList[heroPoi].answer}
+          /></label
+        >{/if}
+    {/if}
+  {/if}
   <div>
     <label for="poiImage">Bild hinzufügen:</label>
     {#if hasCamera}

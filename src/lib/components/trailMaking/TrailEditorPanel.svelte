@@ -9,6 +9,8 @@
     created: string;
     updated?: string;
     published: boolean;
+    publishedRalley: boolean;
+    isRalley: boolean;
   };
 
   interface Props {
@@ -17,6 +19,8 @@
     trailTitle: string;
     trailDescription: string;
     published: boolean;
+    isRally: boolean;
+    isPublishedRally: boolean;
     trailId: string;
     trail: Polyline[];
     makingTrail: boolean;
@@ -32,6 +36,7 @@
     confirmDeleteTrail: () => void;
     newTrail: () => void;
     trailFromDB: (id: string) => void;
+    handleRallySwitch: () => void;
   }
 
   let {
@@ -40,6 +45,8 @@
     trailTitle = $bindable("") as string,
     trailDescription = $bindable("") as string,
     published = $bindable(false) as boolean,
+    isRally = $bindable(false) as boolean,
+    isPublishedRally = $bindable(false) as boolean,
     trailId,
     trail = [] as Polyline[],
     makingTrail,
@@ -91,13 +98,35 @@
         bind:value={trailDescription}
         onchange={scheduleTrailSave}></textarea>
     </div>
-    <label class="published-field">
+    <label class="checkbox-field">
       <input
         type="checkbox"
         bind:checked={published}
         onchange={scheduleTrailSave}
       />
-      Wanderweg veröffentlicht
+      als Wanderweg publizieren
+    </label>
+    <label class="checkbox-field">
+      <input
+        type="checkbox"
+        bind:checked={isRally}
+        onchange={() => {
+          scheduleTrailSave();
+          if (!isRally) {
+            isPublishedRally = false;
+          }
+        }}
+      />
+      Ist Rally
+    </label>
+    <label class="checkbox-field">
+      <input
+        type="checkbox"
+        disabled={!isRally}
+        bind:checked={isPublishedRally}
+        onchange={scheduleTrailSave}
+      />
+      als Rally publizieren
     </label>
   </div>
 
@@ -209,7 +238,7 @@
     gap: 6px;
   }
 
-  .published-field {
+  .checkbox-field {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -222,14 +251,14 @@
     cursor: pointer;
   }
 
-  .published-field input {
+  .checkbox-field input {
     width: 18px;
     height: 18px;
     margin: 0;
     accent-color: var(--accent-600);
   }
 
-  .published-field:focus-within {
+  .checkbox-field:focus-within {
     border-color: var(--accent-400);
     outline: 2px solid var(--accent-400);
     outline-offset: 1px;

@@ -6,7 +6,11 @@
     created: string;
     updated?: string;
     published: boolean;
+    publishedRalley: boolean;
+    isRalley: boolean;
   };
+
+  type PublicationFilter = "all" | "published" | "unpublished";
 
   interface Props {
     trails: TrailListItem[];
@@ -22,7 +26,9 @@
     "title" as "title" | "author" | "created" | "updated",
   );
   let sortAscending = $state(true);
-  let publishedFilter = $state("all" as "all" | "published" | "unpublished");
+  let publishedFilter = $state<PublicationFilter>("all");
+  let publishedRallyFilter = $state<PublicationFilter>("all");
+  let rallyFilter = $state("all" as "all" | "rally" | "trail");
 
   function formatDate(value: unknown) {
     if (!value) {
@@ -35,7 +41,7 @@
     return date.toLocaleDateString("de-DE", {
       day: "2-digit",
       month: "2-digit",
-      year: "numeric",
+      year: "2-digit",
     });
   }
 
@@ -44,14 +50,14 @@
     const regex = search ? new RegExp(search, "i") : null;
 
     const items = [...trails].filter((trail) => {
-      if (
-        publishedFilter === "published" &&
-        !trail.published
-      ) return false;
-      if (
-        publishedFilter === "unpublished" &&
-        trail.published
-      ) return false;
+      if (publishedFilter === "published" && !trail.published) return false;
+      if (publishedFilter === "unpublished" && trail.published) return false;
+      if (publishedRallyFilter === "published" && !trail.publishedRalley)
+        return false;
+      if (publishedRallyFilter === "unpublished" && trail.publishedRalley)
+        return false;
+      if (rallyFilter === "rally" && !trail.isRalley) return false;
+      if (rallyFilter === "trail" && trail.isRalley) return false;
       if (!regex) return true;
       if (filterField === "title") {
         return regex.test(trail.title);
@@ -137,8 +143,12 @@
         Datum
       </button>
     </div>
-    <div class="published-filter" role="group" aria-label="Veröffentlichungsstatus">
-      <span class="published-filter-label">Status</span>
+    <div
+      class="status-filter"
+      role="group"
+      aria-label="Veröffentlichungsstatus"
+    >
+      <span class="status-filter-label">Wanderweg</span>
       <div class="published-switch">
         <button
           type="button"
@@ -166,13 +176,76 @@
         </button>
       </div>
     </div>
+    <div
+      class="status-filter"
+      role="group"
+      aria-label="Rally-Veröffentlichungsstatus"
+    >
+      <span class="status-filter-label">Rally</span>
+      <div class="published-switch">
+        <button
+          type="button"
+          class:active={publishedRallyFilter === "all"}
+          aria-pressed={publishedRallyFilter === "all"}
+          onpointerdown={() => (publishedRallyFilter = "all")}
+        >
+          Alle
+        </button>
+        <button
+          type="button"
+          class:active={publishedRallyFilter === "published"}
+          aria-pressed={publishedRallyFilter === "published"}
+          onpointerdown={() => (publishedRallyFilter = "published")}
+        >
+          Veröffentlicht
+        </button>
+        <button
+          type="button"
+          class:active={publishedRallyFilter === "unpublished"}
+          aria-pressed={publishedRallyFilter === "unpublished"}
+          onpointerdown={() => (publishedRallyFilter = "unpublished")}
+        >
+          Unveröffentlicht
+        </button>
+      </div>
+    </div>
+    <div class="status-filter" role="group" aria-label="Rally-Status">
+      <span class="status-filter-label">Rally</span>
+      <div class="published-switch">
+        <button
+          type="button"
+          class:active={rallyFilter === "all"}
+          aria-pressed={rallyFilter === "all"}
+          onpointerdown={() => (rallyFilter = "all")}
+        >
+          Alle
+        </button>
+        <button
+          type="button"
+          class:active={rallyFilter === "rally"}
+          aria-pressed={rallyFilter === "rally"}
+          onpointerdown={() => (rallyFilter = "rally")}
+        >
+          Rally
+        </button>
+        <button
+          type="button"
+          class:active={rallyFilter === "trail"}
+          aria-pressed={rallyFilter === "trail"}
+          onpointerdown={() => (rallyFilter = "trail")}
+        >
+          Wanderwege
+        </button>
+      </div>
+    </div>
   </div>
 
   <div class="table-wrapper">
     <table class="trail-table">
       <thead>
         <tr>
-          <th onpointerdown={() => sortBy("title")}>Titel {sortIndicator("title")}</th
+          <th onpointerdown={() => sortBy("title")}
+            >Titel {sortIndicator("title")}</th
           >
           <th onpointerdown={() => sortBy("author")}
             >Autor {sortIndicator("author")}</th
@@ -183,6 +256,7 @@
           <th onpointerdown={() => sortBy("updated")}
             >Aktualisiert {sortIndicator("updated")}</th
           >
+          <th>Rally</th>
           <th>Veröffentlicht</th>
         </tr>
       </thead>
@@ -201,11 +275,34 @@
             <td>
               <input
                 type="checkbox"
-                checked={trail.published}
-                aria-label={`${trail.title} veröffentlicht`}
+                checked={trail.isRalley}
+                aria-label={`${trail.title} ist Rally`}
                 tabindex="-1"
                 readonly
               />
+            </td>
+            <td>
+              <div class="publication-status">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={trail.published}
+                    aria-label={`${trail.title} als Wanderweg veröffentlicht`}
+                    tabindex="-1"
+                    readonly
+                  />
+                  Wanderweg
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={trail.publishedRalley}
+                    aria-label={`${trail.title} als Rally veröffentlicht`}
+                    tabindex="-1"
+                    readonly
+                  />Rally
+                </label>
+              </div>
             </td>
           </tr>
         {/each}
@@ -260,7 +357,7 @@
     color: var(--accent-900);
   }
 
-  .published-filter {
+  .status-filter {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -271,7 +368,7 @@
     background: var(--accent-muted);
   }
 
-  .published-filter-label {
+  .status-filter-label {
     color: var(--accent-900);
     font-weight: 700;
   }
@@ -330,6 +427,20 @@
     cursor: pointer;
     user-select: none;
     background: var(--accent-surface);
+  }
+
+  .publication-status {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .publication-status label {
+    display: flex;
+    align-items: left;
+    justify-content: left;
+    gap: 8px;
+    white-space: nowrap;
   }
 
   .clickable-row {

@@ -18,10 +18,7 @@ export const savePOI = command(
     lng: v.pipe(v.number(), v.minValue(-180), v.maxValue(180)),
     id: v.string(),
     imageAlt: v.string(),
-    poiPositionUpdate: v.boolean(),
     trailId: v.string(),
-    position1: v.number(),
-    position2: v.number(),
   }),
   async (data) => {
     const user = getAuthenticatedUser();
@@ -61,21 +58,6 @@ export const savePOI = command(
           .where(eq(poi.id, data.id));
       } catch (error) {
         throw error;
-      }
-    }
-    if (data.poiPositionUpdate) {
-      //if the position of the poi was updated we need to update the relation in the database so the poi is still connected to the trail
-      try {
-        await saveTrailPOIRelation([
-          {
-            poiId: data.id,
-            trailId: data.trailId,
-            position1: data.position1,
-            position2: data.position2,
-          },
-        ]);
-      } catch (err) {
-        console.log(err);
       }
     }
     return data.id;
@@ -118,6 +100,58 @@ export const saveTrailPOIRelation = command(
     }
   },
 );
+//save the relation and data for a ralley question
+export const saveRalleyQuestions = command(
+  v.array(
+    v.object({
+      trailId: v.string(),
+      poiId: v.string(),
+      position1: v.number(),
+      position2: v.number(),
+      questionType: v.pipe(v.string(), v.values(["radio", "slider", "select"])),
+      questionText: v.string(),
+      answerOptions: v.array(v.string()),
+      answer: v.number(),
+      connectedMarker: v.number(),
+    }),
+  ),
+  async (data) => {
+    ensureAccess(getAuthenticatedUser(), "trailMaking");
+    const values = data.map((item) => {
+      return {
+        trailId: item.trailId,
+        poiId: item.poiId,
+        position1: item.position1,
+        position2: item.position2,
+        questionType: item.questionType,
+        questionText: item.questionText,
+        answerOptions: item.answerOptions,
+        answer: item.answer,
+        connectedMarker: item.connectedMarker,
+      };
+    });
+
+    try {
+      await db
+        .insert(trailsToPoi)
+        .values(values)
+        .onDuplicateKeyUpdate({
+          set: {
+            position1: sql`values(position1)`,
+            position2: sql`values(position2)`,
+            questionType: sql`values(questionType)`,
+            questionText: sql`values(questionText)`,
+            answerOptions: sql`values(answerOptions)`,
+            answer: sql`values(answer)`,
+            connectedMarker: sql`values(connectedMarker)`,
+          },
+        });
+    } catch (error) {
+      throw error;
+    }
+  },
+);
+
 //delete the relation and if no relatiosn remain the poi
 export const deleteTrailPOIRelation = command(
   v.object({

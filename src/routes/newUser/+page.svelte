@@ -195,11 +195,18 @@
     {/if}
   </div>
 </div>
+{#each await allPoi() as relation}
+  <p>{relation.title}</p>
+{/each}
+
+<!--
 <div
   style="display:block;border:1px solid black;min-height: 600px; width: 90%;"
 >
   <div id="map" use:createMap></div>
 </div>
+
+
 {#each await allTrails() as trail}
   <button
     onclick={async () => {
@@ -217,7 +224,7 @@
       }
     }}>{trail.title}</button
   >
-{/each}
+{/each}-->
 
 <style>
   #map {
