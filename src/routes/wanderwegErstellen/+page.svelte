@@ -14,12 +14,14 @@
   import { getPath } from "./getPath.remote";
   import { onDestroy, onMount } from "svelte";
   import {
-    savePOI,
-    saveTrailPOIRelation,
+    savePoi,
+    saveTrailPoiRelation,
     saveRalleyQuestions,
-    deleteTrailPOIRelation,
+    deleteTrailPoiRelation,
     saveImage,
-    setPrimaryPOI,
+    setPrimaryPoi,
+    deletePoi,
+    loadForeignPoi,
   } from "./poiDB.remote";
   import {
     iconmaker,
@@ -34,7 +36,7 @@
   import {
     allTrails,
     deleteTrail,
-    getTrailPOIs,
+    getTrailPois,
     getTrail,
     saveTrail,
   } from "./trailDB.remote";
@@ -159,6 +161,12 @@
   let insertingWaypoint = $state(false);
   //list of points of interest
   let poiList = $state([]) as pointOfInterest[];
+  let foreignPoi = $state([]) as pointOfInterest[];
+
+  let foreignPoiMode = $state(false);
+  let foreignPoiLoadArea = new Polyline([[0, 0]]);
+  let selectingForeignPoiArea: "click" | "area" | "off" = "off";
+  let keepForeignPoi = $state(false);
   //keeping track of the poi being moved to update trailposition when saved
   let poiPositionUpdate = $state(false);
   //keeping track if the poiCreator onpointerdown is running
@@ -166,7 +174,7 @@
 
   let trailDescription = $state("");
   let published = $state(false);
-  let trailTitle = $state("Namen Eingeben");
+  let trailTitle = $state("");
   //uuid from database
   let trailId = $state("");
   //has the path of the trail been updated since the last save?
@@ -270,6 +278,13 @@
       if (waitToSave) {
         trailToDatabase();
       }
+      if (trailTitle == "") {
+        if (trailId == "") {
+          foreignPoiMode = true;
+        } else {
+          return;
+        }
+      }
       if (makingTrail) {
         //turning off trail interactivity
         map.off("click");
@@ -342,9 +357,16 @@
       editing = "poi";
     } else {
       if (waitToSave) {
-        poiToDatabase(heroPoi);
+        poiToDatabase(heroPoi, foreignPoiMode);
       }
       editorial = trailEditorial;
+      if (foreignPoiMode) {
+        heroPoi = -1;
+        foreignPoiMode = false;
+      }
+      if (selectingForeignPoiArea !== "off") {
+        foreignPoiAreaSwitch("off");
+      }
       //turning on trail interactivity
       trailMarkers.forEach((m) => {
         m.addTo(map);
@@ -374,9 +396,15 @@
         creatingPoi = false;
       } else {
         if (heroPoi >= 0) {
-          poiList[heroPoi].marker.dragging?.disable();
-          poiList[heroPoi].marker.off("dragend");
+          poiList[heroPoi]?.marker.dragging?.disable();
+          poiList[heroPoi]?.marker.off("dragend");
+          foreignPoi[heroPoi]?.marker.dragging?.disable();
+          foreignPoi[heroPoi]?.marker.off("dragend");
         }
+        foreignPoi.forEach((p) => {
+          p.marker.remove();
+          p.marker.off("click").off("contextmenu");
+        });
 
         poiList.forEach((p) => {
           p.marker.setIcon(
@@ -680,8 +708,8 @@
       }
       showPoiEditor = true;
 
-      // First save POI to database to gain the UUID
-      await poiToDatabase(heroPoi);
+      // First save Poi to database to gain the UUID
+      await poiToDatabase(heroPoi, foreignPoiMode);
 
       // If photo was provided, upload it via imageToBlobstorage
       if (photoBase64 && photoName && heroPoi >= 0) {
@@ -763,7 +791,10 @@
 
   function poiCreator(latlng: LatLng) {
     if (waitToSave) {
-      poiToDatabase(heroPoi);
+      poiToDatabase(heroPoi, foreignPoiMode);
+    }
+    if (foreignPoiMode) {
+      foreignModeSwap();
     }
     poiList.push(new pointOfInterest(map, latlng));
     poiPositionUpdate = true;
@@ -783,7 +814,8 @@
 
     showPoiEditor = true;
     poiCreatorSwitch("off");
-    poiToDatabase(heroPoi);
+
+    poiToDatabase(heroPoi, foreignPoiMode);
   }
 
   function poiCreatorClick(e: LeafletMouseEvent) {
@@ -826,6 +858,9 @@
         });
       }
     } else {
+      if (selectingForeignPoiArea !== "off") {
+        foreignPoiAreaSwitch("off");
+      }
       map.on("click", poiCreatorClick);
       poiCreatorMarker.addTo(map);
       console.log(poiCreatorMarker.getLatLng());
@@ -833,7 +868,7 @@
       map.getContainer().style.cursor = "crosshair";
       creatingPoi = true;
       if (heroPoi > -1) {
-        poiList[heroPoi].marker.off("dragend").dragging?.disable;
+        poiList[heroPoi].marker.off("dragend").dragging?.disable();
       }
 
       poiList.forEach((p) => {
@@ -854,61 +889,343 @@
   }
   function heromaker(poi: pointOfInterest) {
     if (waitToSave) {
-      poiToDatabase(heroPoi);
+      poiToDatabase(heroPoi, foreignPoiMode);
     }
     showPoiEditor = true;
-    if (heroPoi >= 0) {
-      //setting the old hero poi back to normal and saving if need be
-      poiList[heroPoi].marker.setIcon(
-        iconmaker({ color: colors.poi, size: sizes.poi, number: heroPoi + 1 }),
-      );
-      poiList[heroPoi].marker.off("dragend").dragging?.disable;
-      if (waitToSave) {
-        poiToDatabase(heroPoi);
+    if (foreignPoiMode) {
+      if (heroPoi >= 0) {
+        foreignPoi[heroPoi].marker
+          .setIcon(iconmaker({ color: colors.poi, size: sizes.poi }))
+          .off("dragend");
+        foreignPoi[heroPoi].marker.dragging?.disable();
       }
+      poi.marker.setIcon(
+        iconmaker({
+          color: colors.editing,
+          size: sizes.poiHero,
+        }),
+      );
+      heroPoi = foreignPoi.findIndex((p) => p === poi);
+    } else {
+      if (heroPoi >= 0) {
+        //setting the old hero poi back to normal and saving if need be
+        poiList[heroPoi].marker.setIcon(
+          iconmaker({
+            color: colors.poi,
+            size: sizes.poi,
+            number: heroPoi + 1,
+          }),
+        );
+        poiList[heroPoi].marker.off("dragend").dragging?.disable();
+        if (waitToSave) {
+          poiToDatabase(heroPoi, foreignPoiMode);
+        }
+      }
+      heroPoi = poiList.findIndex((p) => p === poi);
+      poi.marker.setIcon(
+        iconmaker({
+          color: colors.editing,
+          size: sizes.poiHero,
+          number: heroPoi + 1,
+        }),
+      );
     }
-    heroPoi = poiList.findIndex((p) => p === poi);
     editorial =
       "Erstellt von " +
-      poiList[heroPoi].author +
+      poi.author +
       " am " +
-      poiList[heroPoi].created.toLocaleString() +
+      poi.created.toLocaleString() +
       " editiert von " +
-      poiList[heroPoi].editor +
+      poi.editor +
       " am " +
-      poiList[heroPoi].edited.toLocaleString();
-    poi.marker.setIcon(
-      iconmaker({
-        color: colors.editing,
-        size: sizes.poiHero,
-        number: heroPoi + 1,
-      }),
-    );
+      poi.edited.toLocaleString();
     const time = setTimeout(() => {
-      if (poiList[heroPoi] === poi) {
-        poi.marker.dragging?.enable();
-      }
+      poi.marker.dragging?.enable();
       clearTimeout(time);
     }, poiDraggingDelay);
-    poiList[heroPoi].marker.on("dragend", (e: LeafletEvent) => movePoi(e));
-    map.panTo(poiList[heroPoi].marker.getLatLng());
+
+    poi.marker.on("dragend", (e: LeafletEvent) => movePoi(e));
+    map.panTo(poi.marker.getLatLng());
+  }
+
+  function foreignModeSwap() {
+    if (waitToSave) {
+      poiToDatabase(heroPoi, foreignPoiMode);
+    }
+    if (selectingForeignPoiArea !== "off") {
+      foreignPoiAreaSwitch("off");
+    }
+    if (foreignPoiMode) {
+      if (heroPoi > -1) {
+        foreignPoi[heroPoi].marker
+          .setIcon(
+            iconmaker({
+              color: colors.poi,
+              size: sizes.poi,
+            }),
+          )
+          .off("dragend")
+          .dragging?.disable();
+      }
+      foreignPoi.forEach((p) => {
+        p.marker.off("click").off("contextmenu").remove();
+      });
+      poiList.forEach((p, i) => {
+        p.marker
+          .setIcon(
+            iconmaker({
+              color: colors.poi,
+              number: i + 1,
+              size: 2,
+            }),
+          )
+          .addEventListener("click", () => heromaker(p))
+          .addEventListener("contextmenu", (e) => rightClickContextMenu(e));
+      });
+      foreignPoiMode = false;
+    } else {
+      if (heroPoi > -1) {
+        poiList[heroPoi].marker.off("dragend").dragging?.disable();
+      }
+      foreignPoi.forEach((p) => {
+        p.marker
+          .addTo(map)
+          .addEventListener("click", () => heromaker(p))
+          .addEventListener("contextmenu", (e) => rightClickContextMenu(e));
+      });
+      poiList.forEach((p) => {
+        p.marker
+          .setIcon(
+            iconmaker({
+              color: colors.inactivePoi,
+              size: 1.5,
+            }),
+          )
+          .off("click")
+          .off("contextmenu");
+      });
+      foreignPoiMode = true;
+    }
+    heroPoi = -1;
+  }
+  function addPoiToTrail() {
+    if (!foreignPoiMode) {
+      console.log("can only add foreign poi to trail");
+      return;
+    }
+
+    foreignPoi[heroPoi].trailConnections.push({
+      id: trailId,
+      title: trailTitle,
+    });
+    foreignPoi[heroPoi].marker
+      .setIcon(
+        iconmaker({
+          color: colors.inactivePoi,
+          size: 1.5,
+        }),
+      )
+      .off("click")
+      .off("contextmenu")
+      .off("dragend")
+      .dragging?.disable();
+
+    poiList.push(foreignPoi[heroPoi]);
+    foreignPoi.splice(heroPoi, 1);
+    poiList[poiList.length - 1].positionInTrail(trail);
+    poiRelationtoDB([poiList[poiList.length - 1]]);
+    poiList.sort(compareTrailPosition);
+    heroPoi = -1;
+  }
+
+  function foreignPoiAreaSwitch(onOff: "on" | "off") {
+    if (selectingForeignPoiArea == "area") {
+      map.off("pointermove");
+      map.off("click");
+      foreignPoiLoadArea.remove();
+    } else if (selectingForeignPoiArea == "click") {
+      map.off("click");
+    }
+    if (onOff == "on") {
+      selectingForeignPoiArea = "click";
+      if (creatingPoi) {
+        poiCreatorSwitch("off");
+      }
+      map.on("click", (e) => foreignPoiAreaFistClick(e));
+    } else {
+      selectingForeignPoiArea = "off";
+    }
+  }
+
+  function foreignPoiAreaFistClick(firstClick: LeafletMouseEvent) {
+    selectingForeignPoiArea = "area";
+    foreignPoiLoadArea.setLatLngs([firstClick.latlng]).addTo(map);
+    map.off("click");
+    map.on("pointermove", (e) => outlineForeignPoiArea(e, firstClick.latlng));
+    map.on("click", (e) => loadForeignPoiFromArea(e, firstClick.latlng));
+  }
+
+  function outlineForeignPoiArea(e: any, latlng: LatLng) {
+    if (!e.latlng) {
+      console.log("outlineForeignPoiArea needs a leaflet event");
+      return;
+    }
+    if (!foreignPoiMode) {
+      console.log("outlineForeignPoiArea needs foreignPoiMode to be true");
+    }
+    foreignPoiLoadArea.setLatLngs([
+      latlng,
+      { lat: latlng.lat, lng: e.latlng.lng },
+      e.latlng,
+      { lat: e.latlng.lat, lng: latlng.lng },
+      latlng,
+    ]);
+  }
+
+  async function loadForeignPoiFromArea(e: LeafletMouseEvent, latlng: LatLng) {
+    if (!e.latlng) {
+      console.log("loadForeignPoiFromArea needs a leaflet event");
+      return;
+    }
+    foreignPoiAreaSwitch("off");
+    try {
+      const response = await loadForeignPoi([
+        {
+          north: Math.max(latlng.lat, e.latlng.lat),
+          south: Math.min(latlng.lat, e.latlng.lat),
+          east: Math.max(latlng.lng, e.latlng.lng),
+          west: Math.min(latlng.lng, e.latlng.lng),
+        },
+      ]);
+
+      if (!keepForeignPoi) {
+        clearForeignPoi();
+      }
+
+      addForeignPoiData(response);
+    } catch (err) {
+      console.log("loadForeignPoiFromArea failed:", err);
+      showFailureTooltip("Sehenswürdigkeiten konnten nicht geladen werden");
+    }
+  }
+
+  function clearForeignPoi() {
+    foreignPoi.forEach((poi) => {
+      poi.marker.remove();
+      poi.destroy();
+    });
+    foreignPoi = [];
+  }
+
+  function addForeignPoiData(
+    response: Awaited<ReturnType<typeof loadForeignPoi>>,
+  ) {
+    response.forEach((poiData) => {
+      if (
+        poiData.latitude === null ||
+        poiData.longitude === null ||
+        poiList.some((poi) => poi.id === poiData.id) ||
+        foreignPoi.some((poi) => poi.id === poiData.id)
+      ) {
+        return;
+      }
+
+      const poi = new pointOfInterest(map, {
+        lat: poiData.latitude,
+        lng: poiData.longitude,
+      });
+      poi.id = poiData.id;
+      poi.title = poiData.title ?? "";
+      poi.imageUrl = poiData.imageUrl ?? "";
+      poi.description = poiData.description ?? "";
+      poi.imageAlt = poiData.imageAlt ?? "";
+      poi.author = poiData.author ?? "gelöschter User";
+      poi.editor = poiData.editor ?? "gelöschter User";
+      poi.created = poiData.created.getTime();
+      poi.edited = (poiData.updated ?? poiData.created).getTime();
+      poi.trailConnections = poiData.trailConnections;
+      poi.marker
+        .setIcon(iconmaker({ color: colors.poi, size: sizes.poi }))
+        .addTo(map)
+        .on("click", () => heromaker(poi))
+        .on("contextmenu", (event) => rightClickContextMenu(event));
+      foreignPoi.push(poi);
+    });
+  }
+
+  async function poiNearTrail() {
+    if (trail.length === 0) {
+      showFailureTooltip("Kein Wanderweg zum Laden von Sehenswürdigkeiten");
+      return;
+    }
+
+    const metersPerDegree = 111_320;
+    const bounds = trail.flatMap((polyline) => {
+      const lineBounds = polyline.getBounds();
+      if (!lineBounds.isValid()) {
+        return [];
+      }
+
+      const centerLatitude = lineBounds.getCenter().lat;
+      const latitudeOffset = 50 / metersPerDegree;
+      const longitudeOffset =
+        50 /
+        (metersPerDegree *
+          Math.max(Math.cos((centerLatitude * Math.PI) / 180), Number.EPSILON));
+
+      return [
+        {
+          north: Math.min(90, lineBounds.getNorth() + latitudeOffset),
+          south: Math.max(-90, lineBounds.getSouth() - latitudeOffset),
+          east: Math.min(180, lineBounds.getEast() + longitudeOffset),
+          west: Math.max(-180, lineBounds.getWest() - longitudeOffset),
+        },
+      ];
+    });
+
+    if (bounds.length === 0) {
+      showFailureTooltip(
+        "Kein gültiger Wanderweg zum Laden von Sehenswürdigkeiten",
+      );
+      return;
+    }
+
+    try {
+      const response = await loadForeignPoi(bounds);
+      if (!keepForeignPoi) {
+        clearForeignPoi();
+      }
+      addForeignPoiData(response);
+    } catch (err) {
+      console.log("poiNearTrail failed:", err);
+      showFailureTooltip("Sehenswürdigkeiten konnten nicht geladen werden");
+    }
   }
 
   function movePoi(e: LeafletEvent) {
-    poiList[heroPoi].lat = Number(e.target.getLatLng().lat);
-    poiList[heroPoi].lng = Number(e.target.getLatLng().lng);
-    if (trail.length > 0) {
-      poiList[heroPoi].positionInTrail(trail);
-      const id = poiList[heroPoi].id;
-      poiList[heroPoi].positionInTrail(trail);
-      poiList.sort(compareTrailPosition);
-      heroPoi = poiList.findIndex((p) => p.id == id);
-    }
-    if (isRally) {
-      poiList[heroPoi].findClosestWaypopint(trailMarkers);
+    if (foreignPoiMode) {
+      foreignPoi[heroPoi].lat = Number(e.target.getLatLng().lat);
+      foreignPoi[heroPoi].lng = Number(e.target.getLatLng().lng);
+    } else {
+      poiList[heroPoi].lat = Number(e.target.getLatLng().lat);
+      poiList[heroPoi].lng = Number(e.target.getLatLng().lng);
+
+      if (trail.length > 0) {
+        poiList[heroPoi].positionInTrail(trail);
+        const id = poiList[heroPoi].id;
+        poiList[heroPoi].positionInTrail(trail);
+        poiList.sort(compareTrailPosition);
+        heroPoi = poiList.findIndex((p) => p.id == id);
+      }
+      if (isRally) {
+        poiList[heroPoi].findClosestWaypopint(trailMarkers);
+      }
     }
     clearInterval(waitToSave);
-    waitToSave = setTimeout(() => poiToDatabase(heroPoi), timeToSave);
+    waitToSave = setTimeout(
+      () => poiToDatabase(heroPoi, foreignPoiMode),
+      timeToSave,
+    );
   }
   //onpointerdown functions to add a new waypoint at the end of the trail and find the path to it
   async function trailMaker(e: LeafletMouseEvent) {
@@ -1478,7 +1795,7 @@
         iconmaker({ color: colors.editing, size: sizes.trailMarker }),
       );
       trailMarkers.forEach((m) => {
-        m.dragging?.disable;
+        m.dragging?.disable();
         m.off("dragend");
         m.off("contextmenu");
       });
@@ -1638,7 +1955,7 @@
       m = null as any;
     });
     trailMarkers = [];
-    trailTitle = "Namen Eintragen";
+    trailTitle = "";
     trailDescription = "";
     published = false;
     isRally = false;
@@ -1727,23 +2044,14 @@
     //setting wait to save to null allows to check if we have pending changes
     clearInterval(waitToSave);
     waitToSave = null as any;
+    if (trailTitle == "") {
+      if (trail.length > 0 || trailDescription != "") {
+        showFailureTooltip("Zum Speichern Namen eintragen");
+      }
+      return;
+    }
     loadingTrail++;
     //if the trail was updated we need to ensure the position of the pois is still correct
-    if (trailData.trailUpdate && poiList.length > 0) {
-      poiList.forEach((p) => {
-        p.positionInTrail(trail);
-      });
-      poiList.sort(compareTrailPosition);
-      if (isRally) {
-        waypointTooFar = [];
-        poiList.forEach((p) => {
-          if (p.findClosestWaypopint(trailMarkers) > 50) {
-            waypointTooFar.push(p.title);
-          }
-        });
-      }
-      poiRelationtoDB(poiList);
-    }
 
     let response;
     try {
@@ -1802,6 +2110,21 @@
         listofTrails[index].isRalley = isRally;
         listofTrails[index].updated = new Date().toISOString();
       }
+    }
+    if (trailData.trailUpdate && poiList.length > 0) {
+      poiList.forEach((p) => {
+        p.positionInTrail(trail);
+      });
+      poiList.sort(compareTrailPosition);
+      if (isRally) {
+        waypointTooFar = [];
+        poiList.forEach((p) => {
+          if (p.findClosestWaypopint(trailMarkers) > 50) {
+            waypointTooFar.push(p.title);
+          }
+        });
+      }
+      poiRelationtoDB(poiList);
     }
     directionValidationHandler(response.validationResult);
     trailUpdate = false;
@@ -1976,7 +2299,7 @@
     }
     let pois;
     try {
-      pois = await getTrailPOIs(id);
+      pois = await getTrailPois(id);
     } catch (err) {
       console.log(err);
     }
@@ -1989,55 +2312,44 @@
     });
     poiList = [];
     if (pois && pois.length > 0) {
-      pois.forEach((p: any) => {
-        poiList.push(
-          new pointOfInterest(map, {
-            lat: p.lat,
-            lng: p.lng,
-          }),
-        );
-        poiList[poiList.length - 1].created = p.created;
-        poiList[poiList.length - 1].edited = p.edited;
-        poiList[poiList.length - 1].lng = p.lng;
-        poiList[poiList.length - 1].lat = p.lat;
-        poiList[poiList.length - 1].title = p.title;
-        poiList[poiList.length - 1].description = p.description;
-        poiList[poiList.length - 1].imageUrl = p.imageUrl;
-        poiList[poiList.length - 1].id = p.id;
-
-        poiList[poiList.length - 1].author = p.author
-          ? p.author
-          : "gelöschter User";
-        poiList[poiList.length - 1].editor = p.editor
-          ? p.editor
-          : "gelöschter User";
-        if (p.imageAlt) {
-          poiList[poiList.length - 1].imageAlt = p.imageAlt;
+      pois.forEach((p) => {
+        if (p.id === null || p.lat === null || p.lng === null) {
+          console.warn("Skipping trail POI without an id or coordinates", p.id);
+          return;
         }
-        poiList[poiList.length - 1].trailPosition = [p.position1, p.position2];
-        const loadedPoi = poiList[poiList.length - 1];
 
-        if (isRally) {
-          loadedPoi.questionText = p.questionText ?? "";
-          loadedPoi.answerOptions = Array.isArray(p.answerOptions)
-            ? p.answerOptions
-            : [];
-
-          loadedPoi.connectedMarker = p.connectedMarker ?? 0;
-          if (p.questionType === "radio" || p.questionType === "select") {
-            loadedPoi.questionType = p.questionType;
-            loadedPoi.answer = Math.round(p.answer) ?? -1;
-          } else if (p.questionType === "slider") {
-            loadedPoi.questionType = p.questionType;
-            loadedPoi.answer =
-              Math.round(Number(p.answer) / Number(p.answerOptions[2])) *
-              Number(p.answerOptions[2]);
+        const poi = new pointOfInterest(map, { lat: p.lat, lng: p.lng }, p.id);
+        poi.title = p.title ?? "";
+        poi.imageUrl = p.imageUrl ?? "";
+        poi.description = p.description ?? "";
+        poi.imageAlt = p.imageAlt ?? "";
+        poi.author = p.author ?? "gelöschter User";
+        poi.editor = p.editor ?? "gelöschter User";
+        poi.created = p.created?.getTime() ?? Date.now();
+        poi.edited = p.edited?.getTime() ?? poi.created;
+        poi.trailPosition = [p.position1 ?? 0, p.position2 ?? 0];
+        poi.questionType =
+          p.questionType === "radio" ||
+          p.questionType === "slider" ||
+          p.questionType === "select"
+            ? p.questionType
+            : "radio";
+        poi.questionText = p.questionText ?? "";
+        poi.answerOptions = Array.isArray(p.answerOptions)
+          ? p.answerOptions
+          : [];
+        poi.connectedMarker = p.connectedMarker ?? 0;
+        poi.answer = Math.round(Number(p.answer ?? 0));
+        if (poi.questionType === "slider") {
+          const answerStep = Number(poi.answerOptions[2]);
+          if (Number.isFinite(answerStep) && answerStep > 0) {
+            poi.answer = Math.round(poi.answer / answerStep) * answerStep;
           }
         }
-        poiList[poiList.length - 1].marker.setIcon(
+        poi.marker.setIcon(
           iconmaker({ color: colors.inactivePoi, size: sizes.inactivePoi }),
         );
-        poiList[poiList.length - 1].marker.dragging?.disable();
+        poiList.push(poi);
       });
       poiList.sort(compareTrailPosition);
     }
@@ -2045,19 +2357,7 @@
     loadingTrail--;
   }
   //function to save a single poi and its relation if nessecary
-  async function poiToDatabase(heroPoi: number) {
-    if (
-      !Number.isInteger(heroPoi) ||
-      heroPoi < 0 ||
-      heroPoi >= poiList.length
-    ) {
-      console.log(
-        "heroPoi has to be a whole number between 0 and poiList.length - 1; " +
-          heroPoi +
-          " is not",
-      );
-      return;
-    }
+  async function poiToDatabase(heroPoi: number, foreignPoiMode: boolean) {
     loadingTrail++;
     if (waitToSave) {
       clearInterval(waitToSave);
@@ -2066,25 +2366,33 @@
     let response;
     try {
       //sending the relattion data with the poi to upsert the relation if positionupdate = true
-      response = await savePOI({
-        id: poiList[heroPoi].id,
-        title: poiList[heroPoi].title,
-        description: poiList[heroPoi].description,
-        lat: poiList[heroPoi].lat,
-        lng: poiList[heroPoi].lng,
-        imageAlt: poiList[heroPoi].imageAlt,
-        imageUrl: poiList[heroPoi].imageUrl,
-        trailId: trailId,
+      response = await savePoi({
+        id: foreignPoiMode ? foreignPoi[heroPoi].id : poiList[heroPoi].id,
+        lat: foreignPoiMode ? foreignPoi[heroPoi].lat : poiList[heroPoi].lat,
+        lng: foreignPoiMode ? foreignPoi[heroPoi].lng : poiList[heroPoi].lng,
+        title: foreignPoiMode
+          ? foreignPoi[heroPoi].title
+          : poiList[heroPoi].title,
+        description: foreignPoiMode
+          ? foreignPoi[heroPoi].description
+          : poiList[heroPoi].description,
+        imageUrl: foreignPoiMode
+          ? foreignPoi[heroPoi].imageUrl
+          : poiList[heroPoi].imageUrl,
+        imageAlt: foreignPoiMode
+          ? foreignPoi[heroPoi].imageAlt
+          : poiList[heroPoi].imageAlt,
       });
     } catch (err) {
       console.log(err);
       showFailureTooltip("Speichern gescheitert");
     }
     if (response) {
-      poiList[heroPoi].id = response;
+      if (foreignPoiMode) foreignPoi[heroPoi].id = response;
+      else poiList[heroPoi].id = response;
     }
     if (poiPositionUpdate || isRally) {
-      if (trailId !== "") {
+      if (trailId !== "" && !foreignPoiMode) {
         try {
           await poiRelationtoDB([poiList[heroPoi]]);
         } catch (err) {
@@ -2130,32 +2438,78 @@
         });
       });
       try {
-        await saveTrailPOIRelation(relationData);
+        await saveTrailPoiRelation(relationData);
       } catch (err) {
         console.log(err);
       }
     }
   }
   //function to delete the poi from the trail and the poi itself when no relations remain
-  async function deletePoiOrRelation(poi: pointOfInterest) {
+  async function deleteRelation() {
+    if (foreignPoiMode) {
+      console.log("cant delete relation in foreign poi mode");
+      return;
+    }
     if (waitToSave) {
       clearInterval(waitToSave);
       waitToSave = null as any;
     }
-    try {
-      await deleteTrailPOIRelation({
-        trailId: trailId,
-        poiId: poi.id,
-      });
-    } catch (err) {
-      console.log(err);
+    const poi = poiList[heroPoi];
+    poi.marker
+      .setIcon(
+        iconmaker({
+          color: colors.poi,
+          size: sizes.poi,
+        }),
+      )
+      .off("dragend")
+      .off("click")
+      .off("contextmenu")
+      .remove();
+    foreignPoi.push(poi);
+
+    poiList.splice(heroPoi, 1);
+    for (let i = heroPoi; i < poiList.length; i++) {
+      poiList[i].marker.setIcon(
+        iconmaker({
+          color: colors.poi,
+          size: sizes.poi,
+          number: i + 1,
+        }),
+      );
     }
-    const index = poiList.indexOf(poi);
     heroPoi = -1;
-    if (index >= 0) {
-      poiList[index].destroy();
-      poiList[index] = null as any;
-      poiList.splice(index, 1);
+    if (trailId) {
+      let response;
+      try {
+        response = await deleteTrailPoiRelation({
+          trailId: trailId,
+          poiId: poi.id,
+        });
+      } catch (err) {
+        console.log(err);
+      }
+      if (response) {
+        poi.trailConnections = response.filter((r) => r.id && r.title);
+      }
+    }
+    return poi.trailConnections.length === 0;
+  }
+
+  async function poiDeleter(hero: number) {
+    if (waitToSave) {
+      clearInterval(waitToSave);
+      waitToSave = null as any;
+    }
+    heroPoi = -1;
+    try {
+      await deletePoi(foreignPoi[hero].id);
+    } catch (e) {
+      console.log(e);
+    } finally {
+      foreignPoi[hero].destroy();
+      foreignPoi[hero] = null as any;
+      foreignPoi.splice(hero, 1);
     }
   }
 
@@ -2176,7 +2530,10 @@
       );
       return;
     }
-    if (poiList[heroPoi].id === "") {
+    if (
+      (poiList[heroPoi].id === "" && foreignPoiMode) ||
+      (foreignPoiMode && foreignPoi[heroPoi].id === "")
+    ) {
       let timer = setInterval(() => {
         imageToBlobstorage(content, fileName, heroPoi);
         clearInterval(timer);
@@ -2187,13 +2544,17 @@
         imageUrl = await saveImage({
           content: content,
           fileName: fileName,
-          oldImageUrl: poiList[heroPoi].imageUrl as string,
-          poiId: poiList[heroPoi].id,
+          oldImageUrl: foreignPoiMode
+            ? foreignPoi[heroPoi].imageUrl
+            : (poiList[heroPoi].imageUrl as string),
+          poiId: foreignPoiMode ? foreignPoi[heroPoi].id : poiList[heroPoi].id,
         });
       } catch (err) {
         console.log(err);
       }
-      if (imageUrl) {
+      if (imageUrl && foreignPoiMode) {
+        foreignPoi[heroPoi].imageUrl = imageUrl;
+      } else if (imageUrl) {
         poiList[heroPoi].imageUrl = imageUrl;
       }
     }
@@ -2411,6 +2772,8 @@
           insertSwitch("off");
         } else if (creatingPoi) {
           poiCreatorSwitch("off");
+        } else if (selectingForeignPoiArea !== "off") {
+          foreignPoiAreaSwitch("off");
         } else {
           rightClickContextMenu(e);
         }
@@ -2484,7 +2847,7 @@
           if (editing === "trail") {
             trailToDatabase();
           } else if (editing === "poi" && heroPoi >= 0) {
-            poiToDatabase(heroPoi);
+            poiToDatabase(heroPoi, foreignPoiMode);
           }
         }}
         onCancelAction={() => {
@@ -2498,9 +2861,7 @@
 
   <div class="ui-panel">
     {#if loadingTrail != 0}
-      <button disabled>Wanderweg wird geladen</button>
-    {:else if (trailTitle == "Namen Eingeben" && editing === "trail") || trailId == ""}
-      <button disabled>Einen Namen Eintragen und Speichern</button>
+      <button disabled>Ladevorgang läuft</button>
     {:else}
       <button onpointerdown={editorSwap} class="block switch-btn">
         Modus: {editing === "trail" ? "Wanderweg" : "Sehenswürdigkeiten"} (wechseln)
@@ -2577,31 +2938,41 @@
         bind:heroPoi
         bind:deleteQuery
         bind:showPoiEditor
+        bind:foreignPoiMode
+        bind:foreignPoi
+        bind:keepForeignPoi
+        disableSave={!waitToSave}
+        {trailId}
         {creatingPoi}
         {loadingTrail}
         {primaryPoi}
         {isRally}
+        {foreignModeSwap}
+        {addPoiToTrail}
+        foreignPoiAreaSelect={() => {
+          foreignPoiAreaSwitch("on");
+        }}
+        {poiNearTrail}
+        onRemoveRelation={deleteRelation}
         onSetPrimaryPoi={(poiId: string) => {
           primaryPoi = poiId;
           //needs explicit database interaction because we are in poi mod and this saves to trail
-          setPrimaryPOI({ primaryPoiId: poiId, trailId });
+          setPrimaryPoi({ primaryPoiId: poiId, trailId });
         }}
         onSceduleSave={(index: number) => {
           if (waitToSave) {
             clearInterval(waitToSave);
           }
           waitToSave = setTimeout(() => {
-            poiToDatabase(index);
+            poiToDatabase(index, foreignPoiMode);
           }, timeToSave);
         }}
         onSave={(index: number) => {
           if (waitToSave) {
-            poiToDatabase(index);
+            poiToDatabase(index, foreignPoiMode);
           }
         }}
-        onDelete={(poi: pointOfInterest) => {
-          deletePoiOrRelation(poi);
-        }}
+        onDelete={poiDeleter}
         onSelect={(poi: pointOfInterest) => heromaker(poi)}
         onCreate={() => poiCreatorSwitch(creatingPoi ? "off" : "on")}
         onUpload={(content: string, name: string, index: number) => {
@@ -2667,6 +3038,50 @@
 />
 
 <style>
+  :global(.alignment button),
+  :global(.context-menu button),
+  :global(.modal-backdrop button) {
+    transition:
+      transform 140ms ease,
+      box-shadow 140ms ease,
+      filter 140ms ease;
+  }
+
+  @media (hover: hover) {
+    :global(.alignment button:not(:disabled):hover),
+    :global(.context-menu button:not(:disabled):hover),
+    :global(.modal-backdrop button:not(:disabled):hover) {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 10px rgba(15, 23, 42, 0.16);
+      filter: brightness(1.04);
+    }
+  }
+
+  :global(.alignment button:not(:disabled):active),
+  :global(.context-menu button:not(:disabled):active),
+  :global(.modal-backdrop button:not(:disabled):active) {
+    transform: translateY(0) scale(0.97);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+    filter: brightness(0.97);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global(.alignment button),
+    :global(.context-menu button),
+    :global(.modal-backdrop button) {
+      transition: none;
+    }
+
+    :global(.alignment button:not(:disabled):hover),
+    :global(.context-menu button:not(:disabled):hover),
+    :global(.modal-backdrop button:not(:disabled):hover),
+    :global(.alignment button:not(:disabled):active),
+    :global(.context-menu button:not(:disabled):active),
+    :global(.modal-backdrop button:not(:disabled):active) {
+      transform: none;
+    }
+  }
+
   .alignment {
     display: flex;
     gap: 20px;

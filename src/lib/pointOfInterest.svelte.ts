@@ -27,9 +27,10 @@ export class pointOfInterest {
   questionType: questionType = $state("radio");
   questionText = $state("");
   answerOptions: string[] = $state([]);
-  answer = $state(0);
+  answer = $state(0) as number;
   connectedMarker = 0;
   markerConnectionLine = new Polyline([[0, 0]]);
+  trailConnections: { id: string | null; title: string | null }[] = [];
 
   constructor(
     //the poi needs at least a position on the map, the map element and a caption to be displayed in the list
@@ -95,10 +96,14 @@ export class pointOfInterest {
   }
 
   getQuestionData() {
+    const answerOptions: string[] = [];
+    this.answerOptions.forEach((o) => {
+      answerOptions.push(o.toString());
+    });
     return {
       questionType: this.questionType,
       questionText: this.questionText,
-      answerOptions: this.answerOptions,
+      answerOptions: answerOptions,
       answer: this.answer,
       connectedMarker: this.connectedMarker,
     };
@@ -106,7 +111,7 @@ export class pointOfInterest {
 
   destroy() {
     this.marker.remove();
-    this.marker.off("click").off("dragend");
+    this.marker.off("click").off("dragend").off("contextmenu");
     this.marker = null as any;
     this.markerConnectionLine.remove();
     this.markerConnectionLine = null as any;

@@ -1,15 +1,18 @@
 import { command, query } from "$app/server";
 import * as v from "valibot";
 import { poi, trailsToPoi, hikingTrails } from "$lib/server/db/trails.schema";
+import { user } from "$lib/server/db/auth.schema";
 import { db } from "$lib/server/db";
-import { and, eq } from "drizzle-orm/sql/expressions/conditions";
+import { aliasedTable } from "drizzle-orm";
+import { and, eq, gte, lte, or } from "drizzle-orm/sql/expressions/conditions";
 import { sql } from "drizzle-orm/sql/sql";
 import { getStorageProvider } from "$lib/server/blob-storage";
 import { ensureAccess, getAuthenticatedUser } from "$lib/authorization";
 
-type createPOI = typeof poi.$inferInsert;
+type createPoi = typeof poi.$inferInsert;
+const editor = aliasedTable(user, "editor");
 
-export const savePOI = command(
+export const savePoi = command(
   v.object({
     title: v.string(),
     imageUrl: v.string(),
@@ -18,15 +21,14 @@ export const savePOI = command(
     lng: v.pipe(v.number(), v.minValue(-180), v.maxValue(180)),
     id: v.string(),
     imageAlt: v.string(),
-    trailId: v.string(),
   }),
   async (data) => {
     const user = getAuthenticatedUser();
     ensureAccess(user, "trailMaking");
 
     if (data.id === "") {
-      //create new POI when it has no id and therefore isnt in the db
-      const newpoi: createPOI = {
+      //create new Poi when it has no id and therefore isnt in the db
+      const newpoi: createPoi = {
         title: data.title,
         imageUrl: data.imageUrl,
         description: data.description,
@@ -43,7 +45,7 @@ export const savePOI = command(
         throw error;
       }
     } else {
-      //update existing POI with the given id
+      //update existing Poi with the given id
       try {
         await db
           .update(poi)
@@ -64,7 +66,7 @@ export const savePOI = command(
   },
 );
 //i need the capability to upsert an aray of relations if a trail gets updated
-export const saveTrailPOIRelation = command(
+export const saveTrailPoiRelation = command(
   v.array(
     v.object({
       trailId: v.string(),
@@ -153,7 +155,7 @@ export const saveRalleyQuestions = command(
 );
 
 //delete the relation and if no relatiosn remain the poi
-export const deleteTrailPOIRelation = command(
+export const deleteTrailPoiRelation = command(
   v.object({
     trailId: v.string(),
     poiId: v.string(),
@@ -169,12 +171,12 @@ export const deleteTrailPOIRelation = command(
             eq(trailsToPoi.poiId, data.poiId),
           ),
         );
-      const remainingRelations = await db.query.trailsToPoi.findFirst({
-        where: eq(trailsToPoi.poiId, data.poiId),
-      });
-      if (!remainingRelations) {
-        deletePOI(data.poiId);
-      }
+      const remainingRelations = await db
+        .select({ title: hikingTrails.title, id: hikingTrails.id })
+        .from(trailsToPoi)
+        .leftJoin(hikingTrails, eq(trailsToPoi.trailId, hikingTrails.id))
+        .where(eq(trailsToPoi.poiId, data.poiId));
+      return remainingRelations;
     } catch (error) {
       throw error;
     }
@@ -222,7 +224,7 @@ export const saveImage = command(
   },
 );
 
-export const deletePOI = command(v.string(), async (id) => {
+export const deletePoi = command(v.string(), async (id) => {
   ensureAccess(getAuthenticatedUser(), "trailMaking");
   try {
     const poiImage = await db
@@ -234,33 +236,15 @@ export const deletePOI = command(v.string(), async (id) => {
       await provider.delete(poiImage[0].imageUrl);
     }
 
+    await db.delete(trailsToPoi).where(eq(trailsToPoi.poiId, id));
+
     await db.delete(poi).where(eq(poi.id, id));
   } catch (error) {
     throw error;
   }
 });
 
-export const allPOIs = query(async () => {
-  ensureAccess(getAuthenticatedUser(), "trailMaking");
-  try {
-    const pois = await db.query.poi.findMany();
-    return pois;
-  } catch (error) {
-    throw error;
-  }
-});
-
-export const allRelations = query(async () => {
-  ensureAccess(getAuthenticatedUser(), "trailMaking");
-  try {
-    const relations = await db.query.trailsToPoi.findMany();
-    return relations;
-  } catch (error) {
-    throw error;
-  }
-});
-
-export const setPrimaryPOI = command(
+export const setPrimaryPoi = command(
   v.object({
     trailId: v.string(),
     primaryPoiId: v.string(),
@@ -274,5 +258,75 @@ export const setPrimaryPOI = command(
     } catch (error) {
       throw error;
     }
+  },
+);
+
+export const loadForeignPoi = command(
+  v.array(
+    v.object({
+      north: v.number(),
+      south: v.number(),
+      west: v.number(),
+      east: v.number(),
+    }),
+  ),
+  async (data) => {
+    ensureAccess(getAuthenticatedUser(), "trailMaking");
+
+    if (data.length === 0) return [];
+
+    const bounds = data.map(({ north, south, west, east }) =>
+      and(
+        gte(poi.latitude, south),
+        lte(poi.latitude, north),
+        gte(poi.longitude, west),
+        lte(poi.longitude, east),
+      ),
+    );
+
+    const rows = await db
+      .select({
+        poi,
+        author: user.name,
+        editor: editor.name,
+        trailId: hikingTrails.id,
+        trailTitle: hikingTrails.title,
+      })
+      .from(poi)
+      .leftJoin(trailsToPoi, eq(trailsToPoi.poiId, poi.id))
+      .leftJoin(hikingTrails, eq(trailsToPoi.trailId, hikingTrails.id))
+      .leftJoin(user, eq(user.id, poi.author))
+      .leftJoin(editor, eq(editor.id, poi.editor))
+      .where(or(...bounds));
+
+    const foreignPois = new Map<
+      string,
+      Omit<(typeof rows)[number]["poi"], "author" | "editor"> & {
+        author: string | null;
+        editor: string | null;
+        trailConnections: { id: string | null; title: string | null }[];
+      }
+    >();
+
+    for (const row of rows) {
+      let foreignPoi = foreignPois.get(row.poi.id);
+      if (!foreignPoi) {
+        foreignPoi = {
+          ...row.poi,
+          author: row.author,
+          editor: row.editor,
+          trailConnections: [],
+        };
+        foreignPois.set(row.poi.id, foreignPoi);
+      }
+      if (row.trailId && row.trailTitle) {
+        foreignPoi.trailConnections.push({
+          id: row.trailId,
+          title: row.trailTitle,
+        });
+      }
+    }
+
+    return Array.from(foreignPois.values());
   },
 );

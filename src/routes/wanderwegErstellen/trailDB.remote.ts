@@ -4,7 +4,7 @@ import { hikingTrails, trailsToPoi, poi } from "$lib/server/db/trails.schema";
 import { user } from "$lib/server/db/auth.schema";
 import { db } from "$lib/server/db";
 import { aliasedTable, eq } from "drizzle-orm";
-import { deleteTrailPOIRelation } from "./poiDB.remote";
+import { deleteTrailPoiRelation } from "./poiDB.remote";
 import { ensureAccess, getAuthenticatedUser } from "$lib/authorization";
 import {
   formatDirections,
@@ -241,12 +241,12 @@ export const deleteTrail = command(v.string(), async (trailId) => {
   ensureAccess(getAuthenticatedUser(), "trailMaking");
   try {
     await db.delete(hikingTrails).where(eq(hikingTrails.id, trailId));
-    const relatedPOIs = await db
+    const relatedPois = await db
       .select({ poiId: trailsToPoi.poiId })
       .from(trailsToPoi)
       .where(eq(trailsToPoi.trailId, trailId));
-    relatedPOIs.forEach(async (relation) => {
-      await deleteTrailPOIRelation({ trailId: trailId, poiId: relation.poiId });
+    relatedPois.forEach(async (relation) => {
+      await deleteTrailPoiRelation({ trailId: trailId, poiId: relation.poiId });
     });
   } catch (error) {
     throw error;
@@ -282,7 +282,7 @@ export const getTrail = command(v.string(), async (trailId) => {
     throw error;
   }
 });
-export const getTrailPOIs = command(v.string(), async (trailId) => {
+export const getTrailPois = command(v.string(), async (trailId) => {
   ensureAccess(getAuthenticatedUser(), "trailMaking");
   try {
     const pois = await db
