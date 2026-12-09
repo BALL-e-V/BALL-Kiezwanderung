@@ -22,8 +22,8 @@ export class pointOfInterest {
   trailPosition = [0, 0];
   author = "";
   editor = "";
-  created = Date.now();
-  edited = Date.now();
+  created = new Date(Date.now());
+  edited = new Date(Date.now());
   questionType: questionType = $state("radio");
   questionText = $state("");
   answerOptions: string[] = $state([]);

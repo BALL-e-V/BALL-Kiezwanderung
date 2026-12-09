@@ -1141,8 +1141,8 @@
       poi.imageAlt = poiData.imageAlt ?? "";
       poi.author = poiData.author ?? "gelöschter User";
       poi.editor = poiData.editor ?? "gelöschter User";
-      poi.created = poiData.created.getTime();
-      poi.edited = (poiData.updated ?? poiData.created).getTime();
+      poi.created = poiData.created;
+      poi.edited = poiData.updated ?? poiData.created;
       poi.trailConnections = poiData.trailConnections;
       poi.marker
         .setIcon(iconmaker({ color: colors.poi, size: sizes.poi }))
@@ -2325,8 +2325,8 @@
         poi.imageAlt = p.imageAlt ?? "";
         poi.author = p.author ?? "gelöschter User";
         poi.editor = p.editor ?? "gelöschter User";
-        poi.created = p.created?.getTime() ?? Date.now();
-        poi.edited = p.edited?.getTime() ?? poi.created;
+        poi.created = p.created ?? new Date(Date.now());
+        poi.edited = p.edited ?? poi.created;
         poi.trailPosition = [p.position1 ?? 0, p.position2 ?? 0];
         poi.questionType =
           p.questionType === "radio" ||

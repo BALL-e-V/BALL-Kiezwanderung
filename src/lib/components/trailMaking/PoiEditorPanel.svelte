@@ -114,8 +114,8 @@
     const compareString = (a: string, b: string) =>
       sortAscending ? a.localeCompare(b) : b.localeCompare(a);
 
-    const compareNumber = (a: number, b: number) =>
-      sortAscending ? a - b : b - a;
+    const compareDate = (a: Date, b: Date) =>
+      sortAscending ? a.getTime() - b.getTime() : b.getTime() - a.getTime();
 
     switch (sortCriteria) {
       case "name":
@@ -125,9 +125,9 @@
           compareString(a.author || "", b.author || ""),
         );
       case "created":
-        return items.sort((a, b) => compareNumber(a.created, b.created));
+        return items.sort((a, b) => compareDate(a.created, b.created));
       case "edited":
-        return items.sort((a, b) => compareNumber(a.edited, b.edited));
+        return items.sort((a, b) => compareDate(a.edited, b.edited));
       default: {
         return items.sort((a, b) => {
           const aPos = (
@@ -145,14 +145,6 @@
       }
     }
   });
-
-  function formatDate(timestamp: number) {
-    return new Intl.DateTimeFormat("de-DE", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date(timestamp));
-  }
 
   function sortBy(column: SortCriteria) {
     if (sortCriteria === column) {
@@ -699,8 +691,8 @@
                 >
                   <td>{poi.title || "Unbenannter POI"}</td>
                   <td>{poi.author || "—"}</td>
-                  <td>{formatDate(poi.created)}</td>
-                  <td>{formatDate(poi.edited)}</td>
+                  <td>{poi.created.toLocaleString}</td>
+                  <td>{poi.edited.toLocaleString}</td>
                 </tr>
               {/each}
             </tbody>
