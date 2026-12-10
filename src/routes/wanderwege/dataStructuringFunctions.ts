@@ -149,5 +149,8 @@ export function mapToHikingTrail(item: any): HikingTrail {
     poiImages: Array.isArray(getProp(item, "poiImages"))
       ? getProp(item, "poiImages")
       : [],
+    published: getProp(item, "published") !== false,
+    publishedRally: getProp(item, "publishedRally") === true,
+    rallyProgress: 0,
   };
 }

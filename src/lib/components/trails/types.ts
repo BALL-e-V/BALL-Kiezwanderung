@@ -2,6 +2,7 @@ import type { LatLng, LatLngBounds, Marker, Polyline } from "leaflet";
 import type { GPSCoordinates } from "$lib/navigation";
 
 export type TrailDirections = { location: LatLng; instruction: string }[];
+export type RallyQuestionType = "radio" | "select" | "slider";
 
 export interface NavigationSettings {
   instructions: boolean;
@@ -33,6 +34,9 @@ export interface HikingTrail {
     imageUrl?: string | null;
     imageAlt?: string | null;
   }>;
+  published: boolean;
+  publishedRally: boolean;
+  rallyProgress: number;
 }
 
 export interface FilteredTrail {
@@ -157,6 +161,7 @@ export interface ImageGaleryProps {
   poiTitles: string[];
   currentSlideItem: number;
   closeGalery: (currentSlideItem: number) => void;
+  showNavigation?: boolean;
 }
 
 export interface TrailPoiPopupProps {
@@ -168,6 +173,13 @@ export interface TrailPoiPopupProps {
   poiCount?: number;
   activePoiIndex?: number;
   isPoiSelection?: boolean;
+  isRallyMode?: boolean;
+  rallyQuestion?: {
+    questionType: RallyQuestionType;
+    questionText: string;
+    answerOptions: string[];
+  } | null;
+  onSubmitRallyAnswer?: (answer: number) => void;
   onClose?: (index: number) => void;
   onSelectPoi?: (index: number) => void;
   highlightImageMarker: (index: number, previous?: number) => void;

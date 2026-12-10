@@ -54,13 +54,21 @@
 
   let map: LeafletMap;
 
-  //storing all the data for specific uses
   //all the trails retrieved from database(maybe need partial trails in the future)
   let hikingTrailList: HikingTrail[] = $state([]);
+  let isRallyMode = $state(false);
+  let rallyFeedback = $state<"correct" | "incorrect" | "">("");
+  let rallyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  const trailsForCurrentMode = $derived(
+    hikingTrailList.filter((trail) =>
+      isRallyMode ? trail.publishedRally : trail.published,
+    ),
+  );
   //filtered search results to select displayed trails from via pagination
   let filteredTrailList: FilteredTrail[] = $state([]);
   //point of interest for any specific trail
   let poisByTrailId = new Map<string, pointOfInterest[]>();
+  let rallyQuestionPoi = $state<pointOfInterest | null>(null);
   //selected trail where all the information is dispalyed
   let focussedTrail: FilteredTrail = $state(null as any);
 
@@ -132,6 +140,16 @@
     isPoiSelection: false,
     poiId: "",
   });
+  const currentRallyQuestion = $derived.by(() => {
+    if (!isRallyMode || !isMobileDevice) return null;
+    const poi = rallyQuestionPoi;
+    if (!poi?.questionText) return null;
+    return {
+      questionType: poi.questionType,
+      questionText: poi.questionText,
+      answerOptions: poi.answerOptions,
+    };
+  });
 
   let rightClickMenu = $state<{ x: number; y: number } | null>(null);
 
@@ -163,6 +181,14 @@
     }
     return direction;
   });
+
+  function sortTrailPois(trail: FilteredTrail, pois: pointOfInterest[]) {
+    pois.sort((a, b) =>
+      isRallyMode && trail.data.publishedRally
+        ? a.connectedMarker - b.connectedMarker || compareTrailPosition(a, b)
+        : compareTrailPosition(a, b),
+    );
+  }
 
   //count of trails that have been displayed for color selection
   let mapCover: HTMLElement;
@@ -309,27 +335,39 @@
     fitCurrentPageBounds();
   }
 
+  function setTrailHighlight(trail: FilteredTrail, highlighted: boolean) {
+    trail.data.polyline?.setStyle({
+      weight: highlighted
+        ? mapConfig.highlightedTrailWeight
+        : mapConfig.trailWeight,
+    });
+
+    const markerFilter = highlighted
+      ? `drop-shadow(0 0 4px ${colors.highlight}) drop-shadow(0 0 2px ${colors.highlight})`
+      : "";
+    trail.data.startMarker.getElement()?.style.setProperty("filter", markerFilter);
+    trail.data.endMarker.getElement()?.style.setProperty("filter", markerFilter);
+  }
+
   //turn on and off trail pointerover/out interactions
   function trailHoverSwitch(trail: FilteredTrail, onOff: "on" | "off") {
     if (onOff == "on") {
       trail.data.polyline?.on("pointerover", (e: any) => {
         if (e.originalEvent.pointerType == "mouse") {
-          trail.data.polyline?.setStyle({
-            weight: mapConfig.highlightedTrailWeight,
-          });
+          setTrailHighlight(trail, true);
           showtooltip({ event: e, trail: trail });
         }
       });
       trail.data.polyline?.on("pointerout", (e: any) => {
         if (e.originalEvent.pointerType == "mouse") {
           tooltipVisible = false;
-          trail.data.polyline?.setStyle({ weight: mapConfig.trailWeight });
+          setTrailHighlight(trail, false);
         }
       });
     } else {
       trail.data.polyline?.off("pointerover");
       trail.data.polyline?.off("pointerout");
-      trail.data.polyline?.setStyle({ weight: mapConfig.trailWeight });
+      setTrailHighlight(trail, false);
     }
   }
 
@@ -436,6 +474,81 @@
       poi.marker.off("pointerup");
     }
   }
+
+  function getRallyTrailSegments(
+    trail: FilteredTrail,
+    isFocused: boolean,
+  ): HikingTrail["trail"] {
+    const segments = trail.data.trail;
+    if (!isRallyMode || !trail.data.publishedRally) return segments;
+
+    const pois = poisByTrailId.get(trail.data.id) ?? [];
+    if (pois.length === 0) return segments;
+
+    let firstSegment = 0;
+    let lastSegment = pois[0].connectedMarker;
+    if (isMobileDevice && isFocused) {
+      if (trail.data.rallyProgress >= pois.length) return segments;
+      lastSegment = pois[trail.data.rallyProgress].connectedMarker;
+      if (trail.data.rallyProgress > 0) {
+        firstSegment =
+          pois[trail.data.rallyProgress - 1].connectedMarker;
+      }
+    }
+
+    const start = Math.max(0, firstSegment);
+    const end = Math.min(segments.length, lastSegment);
+    return segments.slice(start, end);
+  }
+
+  function syncRallyPresentation(trail: FilteredTrail, isFocused: boolean) {
+    if (!isRallyMode || !trail.data.publishedRally) {
+      trail.data.polyline?.setLatLngs(trail.data.trail);
+      rallyQuestionPoi = null;
+      return;
+    }
+
+    const pois = poisByTrailId.get(trail.data.id) ?? [];
+    const showStart =
+      !isMobileDevice || !isFocused || trail.data.rallyProgress === 0;
+    const showEnd =
+      !isMobileDevice ||
+      !isFocused ||
+      trail.data.rallyProgress >= pois.length;
+
+    trail.data.polyline?.setLatLngs(
+      getRallyTrailSegments(trail, isFocused),
+    );
+    if (showStart) trail.data.startMarker.addTo(map);
+    else trail.data.startMarker.remove();
+    if (showEnd) trail.data.endMarker.addTo(map);
+    else trail.data.endMarker.remove();
+
+    const visiblePoi =
+      !isFocused ||
+      pois.length === 0 ||
+      (isMobileDevice &&
+        isFocused &&
+        trail.data.rallyProgress >= pois.length)
+        ? undefined
+        : isMobileDevice && isFocused
+          ? pois[trail.data.rallyProgress]
+          : pois[0];
+    rallyQuestionPoi =
+      isFocused && isMobileDevice ? (visiblePoi ?? null) : null;
+    for (const poi of pois) {
+      if (poi === visiblePoi) poi.marker.addTo(map);
+      else poi.marker.remove();
+    }
+    poiTitles = visiblePoi ? [visiblePoi.title] : [];
+
+    const visibleBounds = trail.data.polyline?.getBounds();
+    if (isFocused && visibleBounds?.isValid()) {
+      map.fitBounds(visibleBounds);
+    }
+
+  }
+
   //display an already loaded trail on the map and add interactivity or remove it
   function displayTrailSwitch(trail: FilteredTrail, onOff: "on" | "off") {
     if (onOff == "off") {
@@ -455,6 +568,11 @@
       trail.display = true;
       trail.data.startMarker.addTo(map);
       trail.data.endMarker.addTo(map);
+      if (isRallyMode && trail.data.publishedRally) {
+        syncRallyPresentation(trail, false);
+      } else {
+        trail.data.polyline?.setLatLngs(trail.data.trail);
+      }
     }
   }
 
@@ -535,6 +653,22 @@
         : 0;
   }
   //function to load and place trail data when a trail is focussed
+  function parseAnswerOptions(value: unknown): string[] {
+    const options = typeof value === "string" ? JSON.parse(value) : value;
+    return Array.isArray(options) ? options.map(String) : [];
+  }
+
+  function openFocusedPopup(trail: FilteredTrail) {
+    if (isRallyMode && isMobileDevice) {
+      const currentPoi =
+        poisByTrailId.get(trail.data.id)?.[trail.data.rallyProgress];
+      if (currentPoi) popupSwitch({ poi: currentPoi });
+      else popupVisible = false;
+      return;
+    }
+    popupSwitch({ trail });
+  }
+
   async function loadTrailData(trail: FilteredTrail) {
     //stop interaction while loading
     const trailId = trail.data.id;
@@ -558,13 +692,26 @@
         poiInstance.description = poi.description ?? "";
         poiInstance.imageAlt = poi.imageAlt ?? "";
         poiInstance.trailPosition = [poi.position1 ?? 0, poi.position2 ?? 0];
+        poiInstance.questionType =
+          poi.questionType === "select" || poi.questionType === "slider"
+            ? poi.questionType
+            : "radio";
+        poiInstance.questionText = poi.questionText ?? "";
+        poiInstance.answerOptions = parseAnswerOptions(poi.answerOptions);
+        poiInstance.answer =
+          typeof poi.answer === "number" && Number.isFinite(poi.answer)
+            ? poi.answer
+            : Number.NaN;
+        poiInstance.connectedMarker = Number(poi.connectedMarker ?? 0);
         //enable interacticity for the pois
         markerHoverSwitch(poiInstance, "on");
         markerDownSwitch(poiInstance, "on");
         pois.push(poiInstance);
       }
-      pois.sort(compareTrailPosition);
+      sortTrailPois(trail, pois);
+      poisByTrailId.get(trailId)?.forEach((poi) => poi.marker.remove());
       //needs to happen agter sorting because of enuzmeration
+      poiTitles = [];
       pois.forEach((p, i) => {
         p.marker.setIcon(
           iconmaker({
@@ -583,6 +730,7 @@
       trail.data.reverseDirections = toLeafletDirections(
         data.reverseDirections,
       );
+      syncRallyPresentation(trail, true);
     } catch (error) {
       console.error(
         `Failed to load POIs and directions for trail ${trailId}:`,
@@ -590,7 +738,7 @@
       );
     }
     //these need to happen after pois are loaded so they are in the async function instead of the focus trail
-    popupSwitch({ trail });
+    openFocusedPopup(trail);
     configurePrintMap(trail);
     mapCover.style.display = "none";
   }
@@ -613,8 +761,9 @@
     const response = await initialLoadTrails();
     if (Array.isArray(response)) {
       hikingTrailList = response.map(mapToHikingTrail);
-      for (let index = 0; index < hikingTrailList.length; index++) {
-        const trail = createFilteredTrail(hikingTrailList[index], index);
+      filteredTrailList = [];
+      for (const [index, data] of trailsForCurrentMode.entries()) {
+        const trail = createFilteredTrail(data, index);
         trail.data.polyline?.setStyle({
           color: trail.color,
           weight: mapConfig.trailWeight,
@@ -631,6 +780,9 @@
 
   function showMap() {
     displayMode = "map";
+    window.dispatchEvent(
+      new CustomEvent("wanderwege-trail-list-display", { detail: false }),
+    );
     requestAnimationFrame(() => map?.invalidateSize());
     if (filteredTrailList.length == 1) {
       focusTrailSwitch(filteredTrailList[0], "on");
@@ -642,6 +794,9 @@
       focusTrailSwitch(focussedTrail, "off");
     }
     displayMode = "list";
+    window.dispatchEvent(
+      new CustomEvent("wanderwege-trail-list-display", { detail: true }),
+    );
   }
 
   function closeRightClickMenu() {
@@ -679,6 +834,9 @@
 
   function selectTrailFromList(trail: FilteredTrail) {
     displayMode = "map";
+    window.dispatchEvent(
+      new CustomEvent("wanderwege-trail-list-display", { detail: false }),
+    );
     focusTrailSwitch(trail, "on");
   }
 
@@ -730,9 +888,7 @@
     const trail = focussedTrail ?? displayedPageTrails[index];
     if (!trail) return;
 
-    trail.data.polyline?.setStyle({
-      weight: mapConfig.highlightedTrailWeight,
-    });
+    setTrailHighlight(trail, true);
     showtooltip({ event, trail });
   }
 
@@ -741,7 +897,7 @@
     const trail = focussedTrail ?? displayedPageTrails[index];
     if (!trail) return;
     tooltipVisible = false;
-    trail.data.polyline?.setStyle({ weight: mapConfig.trailWeight });
+    setTrailHighlight(trail, false);
   }
 
   function hoverPoiFromLegend(index: number, event: PointerEvent) {
@@ -784,7 +940,7 @@
     const matchesQuery = (value: string) =>
       value.toLocaleLowerCase().includes(normalizedSearch);
 
-    const results = hikingTrailList.flatMap((trail) => {
+    const results = trailsForCurrentMode.flatMap((trail) => {
       const matchedDistricts = trail.districts.filter(matchesQuery);
       const matchedPoiTitles = trail.poiTitles.filter(matchesQuery);
       const matches =
@@ -903,6 +1059,9 @@
         markerDownSwitch(p, "off");
         p.marker.remove();
       });
+      trail.data.startMarker.addTo(map);
+      trail.data.endMarker.addTo(map);
+      syncRallyPresentation(trail, false);
       for (
         let i = trailsPerPage * pageNumber;
         i <
@@ -943,7 +1102,9 @@
       }
       //checking if poi are already loaded or need to be
       if (poisByTrailId.has(trail.data.id)) {
-        poisByTrailId.get(trail.data.id)?.forEach((poi, i) => {
+        const trailPois = poisByTrailId.get(trail.data.id) ?? [];
+        sortTrailPois(trail, trailPois);
+        trailPois.forEach((poi, i) => {
           poi.marker.addTo(map);
           poi.marker.setIcon(
             iconmaker({
@@ -957,10 +1118,10 @@
           );
           markerHoverSwitch(poi, "on");
           markerDownSwitch(poi, "on");
-          poiTitles.push(poi.title);
         });
+        syncRallyPresentation(trail, true);
         configurePrintMap(trail);
-        popupSwitch({ trail });
+        openFocusedPopup(trail);
       } else {
         //contains all the initialization for functionality because it need to happen after async loading
         loadTrailData(trail);
@@ -1041,6 +1202,11 @@
     poi?: pointOfInterest;
     poiIndex?: number;
   }) {
+    if (trail && isRallyMode && isMobileDevice) {
+      openFocusedPopup(trail);
+      return;
+    }
+
     if (
       (trail && poi) ||
       (poi && poiIndex !== undefined) ||
@@ -1121,6 +1287,11 @@
       popupData.title = selectedPoi.title;
       popupData.description = selectedPoi.description ?? "";
       popupData.length = 0;
+      popupData.imageUrls = trailPois.map((item) => item.imageUrl ?? "");
+      popupData.imageAlts = trailPois.map(
+        (item) => item.imageAlt ?? item.title,
+      );
+      popupData.poiNames = trailPois.map((item) => item.title);
       popupData.activePoiIndex = selectedIndex;
       popupData.isPoiSelection = true;
       popupData.poiId = selectedPoi.id;
@@ -1162,6 +1333,39 @@
         activePoi.style.border = poiBorderStyle();
       }
     }
+
+  }
+
+  function submitRallyAnswer(value: number) {
+    const trail = focussedTrail;
+    const poi = trail
+      ? poisByTrailId.get(trail.data.id)?.[trail.data.rallyProgress]
+      : undefined;
+    if (!isRallyMode || !isMobileDevice || !trail || !poi) return;
+
+    const isCorrect =
+      poi.questionType === "slider"
+        ? Math.abs(value - poi.answer) <=
+          Math.max(
+            0.00000001,
+            Math.abs(Number(poi.answerOptions[2]) || 0) * 0.000001,
+          )
+        : value === poi.answer;
+
+    if (rallyFeedbackTimer) clearTimeout(rallyFeedbackTimer);
+    rallyFeedback = isCorrect ? "correct" : "incorrect";
+    popupSwitch({});
+    if (isCorrect) {
+      trail.data.rallyProgress = Math.min(
+        trail.data.rallyProgress + 1,
+        poisByTrailId.get(trail.data.id)?.length ?? trail.data.rallyProgress,
+      );
+      syncRallyPresentation(trail, true);
+    }
+    rallyFeedbackTimer = setTimeout(() => {
+      rallyFeedback = "";
+      rallyFeedbackTimer = null;
+    }, 1100);
   }
   function clearNavigationError() {
     if (navigationErrorTimer) {
@@ -1211,7 +1415,13 @@
     let closestPoi: pointOfInterest | null = null;
     let closestPoiDistance = Number.POSITIVE_INFINITY;
     for (const poi of trailPois) {
-      const distance = latLng.distanceTo(poi.marker.getLatLng());
+      const trailCoordinate =
+        focussedTrail.data.trail[poi.trailPosition[0]]?.[
+          poi.trailPosition[1]
+        ];
+      if (!trailCoordinate) continue;
+
+      const distance = latLng.distanceTo(trailCoordinate);
       if (distance < closestPoiDistance) {
         closestPoi = poi;
         closestPoiDistance = distance;
@@ -1355,11 +1565,34 @@
 
   function closeGalery(galeryIndex: number) {
     galeryVisible = false;
-    popupSwitch({ poiIndex: galeryIndex });
+    popupSwitch({
+      poiIndex:
+        isRallyMode && isMobileDevice
+          ? focussedTrail?.data.rallyProgress ?? 0
+          : isRallyMode
+            ? 0
+            : galeryIndex,
+    });
   }
 
   onMount(() => {
     deviceCategory = getDeviceCategory(navigator.userAgent);
+    const sendTrailListDisplay = () => {
+      window.dispatchEvent(
+        new CustomEvent("wanderwege-trail-list-display", {
+          detail: displayMode === "list",
+        }),
+      );
+    };
+    const requestTrailListDisplay = () => sendTrailListDisplay();
+    sendTrailListDisplay();
+    const handleRallyModeChange = (event: Event) => {
+      const nextMode = (event as CustomEvent<boolean>).detail;
+      if (typeof nextMode !== "boolean" || nextMode === isRallyMode) return;
+      isRallyMode = nextMode;
+      popupVisible = false;
+      applyQuickSearch(wanderwegeSearchQuery);
+    };
     const toggleSearch = () => {
       searchVisible = !searchVisible;
     };
@@ -1380,6 +1613,14 @@
       }
     };
     window.addEventListener("toggle-wanderwege-search", toggleSearch);
+    window.addEventListener(
+      "wanderwege-request-trail-list-display",
+      requestTrailListDisplay,
+    );
+    window.addEventListener(
+      "wanderwege-rally-mode-change",
+      handleRallyModeChange,
+    );
     window.addEventListener("wanderwege-global-search", handleGlobalSearch);
     window.addEventListener(
       "wanderwege-center-user-location",
@@ -1390,16 +1631,26 @@
       handleNavigationSettings,
     );
     window.addEventListener("pointerdown", closeSearchOnOutsidePointerDown);
+    window.dispatchEvent(new CustomEvent("wanderwege-request-rally-mode"));
     return () => {
       navigationTrackingEnabled = false;
       stopNavigationTracking();
       clearNavigationError();
+      if (rallyFeedbackTimer) clearTimeout(rallyFeedbackTimer);
       window.dispatchEvent(
         new CustomEvent("wanderwege-navigation-tracking-state", {
           detail: false,
         }),
       );
       window.removeEventListener("toggle-wanderwege-search", toggleSearch);
+      window.removeEventListener(
+        "wanderwege-request-trail-list-display",
+        requestTrailListDisplay,
+      );
+      window.removeEventListener(
+        "wanderwege-rally-mode-change",
+        handleRallyModeChange,
+      );
       window.removeEventListener(
         "wanderwege-global-search",
         handleGlobalSearch,
@@ -1435,14 +1686,16 @@
       <div id="map" use:createMap>
         <div class="leaflet-top leaflet-right">
           <div style="display: flex; gap: 8px; align-items: center;">
-            {#if focussedTrail}
+            {#if focussedTrail && !isRallyMode}
               <button
                 style="pointer-events: auto; padding: 8px 16px; background-color: #fff; color: #333; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; font-weight: 500; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.1); transition: all 0.2s ease;"
                 onpointerdown={(e) => {
                   e.stopPropagation();
                   reverseTrail(focussedTrail);
-                }}>Umkehren</button
+                }}
               >
+                Umkehren
+              </button>
             {/if}
             {#if focussedTrail && filteredTrailList.length > 1}
               <button
@@ -1450,8 +1703,10 @@
                 onpointerdown={(e) => {
                   e.stopPropagation();
                   focusTrailSwitch(focussedTrail, "off");
-                }}>Alle Wanderwege anzeigen</button
+                }}
               >
+                Alle Wanderwege anzeigen
+              </button>
             {:else}
               <button
                 type="button"
@@ -1486,10 +1741,24 @@
         <TrailPoiPopup
           {...popupData}
           bind:activePoiIndex={popupData.activePoiIndex}
+          isRallyMode={isRallyMode}
+          rallyQuestion={currentRallyQuestion}
+          onSubmitRallyAnswer={submitRallyAnswer}
           onClose={(index) => {
-            popupSwitch({}), highlightImageMarker(index, index);
+            popupSwitch({});
+            if (!isRallyMode || !isMobileDevice) {
+              highlightImageMarker(index, index);
+            }
           }}
-          onSelectPoi={(index) => popupSwitch({ poiIndex: index })}
+          onSelectPoi={(index) =>
+            popupSwitch({
+              poiIndex:
+                isRallyMode && isMobileDevice
+                  ? (focussedTrail?.data.rallyProgress ?? 0)
+                  : isRallyMode
+                    ? 0
+                    : index,
+            })}
           {highlightImageMarker}
           showGalery={() => {
             if (!galeryVisible) galeryVisible = true;
@@ -1551,11 +1820,22 @@
       {#if focussedTrail && navigationError && !navigationInstructionsEnabled}
         <p class="navigation-error-toast" role="status">{navigationError}</p>
       {/if}
+      {#if rallyFeedback}
+        <div
+          class="rally-feedback"
+          class:rally-feedback--correct={rallyFeedback === "correct"}
+          class:rally-feedback--incorrect={rallyFeedback === "incorrect"}
+          role="status"
+          aria-live="assertive"
+        >
+          {rallyFeedback === "correct" ? "Richtige Antwort!" : "Falsche Antwort!"}
+        </div>
+      {/if}
     </div>
     {#if searchVisible}
       <div class="search-overlay">
         <SearchInterface
-          trails={hikingTrailList}
+          trails={trailsForCurrentMode}
           onSearch={(results) => {
             window.dispatchEvent(
               new CustomEvent("clear-wanderwege-quick-search"),
@@ -1585,11 +1865,20 @@
     {/if}
     {#if galeryVisible}
       <ImageGalery
-        imageUrls={popupData.imageUrls}
-        imageAlts={popupData.imageAlts}
-        currentSlideItem={popupData.activePoiIndex}
+        imageUrls={isRallyMode && isMobileDevice
+          ? [popupData.imageUrls[focussedTrail?.data.rallyProgress ?? 0] ?? ""]
+          : popupData.imageUrls}
+        imageAlts={isRallyMode && isMobileDevice
+          ? [popupData.imageAlts[focussedTrail?.data.rallyProgress ?? 0] ?? ""]
+          : popupData.imageAlts}
+        currentSlideItem={isRallyMode && isMobileDevice
+          ? 0
+          : popupData.activePoiIndex}
         {closeGalery}
-        poiTitles={popupData.poiNames}
+        poiTitles={isRallyMode && isMobileDevice
+          ? [popupData.poiNames[focussedTrail?.data.rallyProgress ?? 0] ?? ""]
+          : popupData.poiNames}
+        showNavigation={!isRallyMode || !isMobileDevice}
       />
     {/if}
   </div>
@@ -1637,6 +1926,45 @@
     color: #b42318;
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
     pointer-events: none;
+  }
+
+  .rally-feedback {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 2600;
+    padding: 1rem 1.5rem;
+    border-radius: 0.75rem;
+    color: #fff;
+    font-size: clamp(1.4rem, 5vw, 2.5rem);
+    font-weight: 800;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    animation: rally-feedback-pop 1.1s ease both;
+  }
+
+  .rally-feedback--correct {
+    background: #16783c;
+  }
+
+  .rally-feedback--incorrect {
+    background: #b42318;
+  }
+
+  @keyframes rally-feedback-pop {
+    0% {
+      opacity: 0;
+      scale: 0.65;
+    }
+    20%,
+    75% {
+      opacity: 1;
+      scale: 1.08;
+    }
+    100% {
+      opacity: 0;
+      scale: 0.95;
+    }
   }
 
   .viewport-shell {

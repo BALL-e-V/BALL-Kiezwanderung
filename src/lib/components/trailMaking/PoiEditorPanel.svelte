@@ -691,8 +691,8 @@
                 >
                   <td>{poi.title || "Unbenannter POI"}</td>
                   <td>{poi.author || "—"}</td>
-                  <td>{poi.created.toLocaleString}</td>
-                  <td>{poi.edited.toLocaleString}</td>
+                  <td>{poi.created.toLocaleString()}</td>
+                  <td>{poi.edited.toLocaleString()}</td>
                 </tr>
               {/each}
             </tbody>

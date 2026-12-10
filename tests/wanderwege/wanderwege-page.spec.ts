@@ -473,3 +473,176 @@ test("map trails, POIs and popup stay in sync", async ({ page }, testInfo) => {
     thirdPoi.imageUrl,
   );
 });
+
+test("rally mode filters published trails and preserves progress across focus", async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === "mobile-chromium";
+  const rallyTrail = kaulsdorferFixture.trail;
+  const firstRoutePoint = rallyTrail.trail[0][0];
+  const publishedTrails = fixtures.map(({ trail }) => ({
+    ...trail,
+    published: trail.id !== rallyTrail.id,
+    publishedRally: trail.id === rallyTrail.id,
+  }));
+  const rallyPois = kaulsdorferFixture.details.pois
+    .slice(0, 2)
+    .map((poi, index) => ({
+      ...poi,
+      position1: index,
+      position2: 0,
+      connectedMarker: index,
+      lat: firstRoutePoint.lat,
+      lng: firstRoutePoint.lng,
+      questionType: "radio",
+      questionText: `Rallyfrage ${index + 1}`,
+      answerOptions: ["Falsch", "Richtig"],
+      answer: 1,
+    }));
+
+  await page.route(/\/_app\/remote\/[^/]+\/initialLoadTrails$/, (route) =>
+    route.fulfill({
+      json: {
+        type: "result",
+        data: stringify({ _: publishedTrails }),
+      },
+    }),
+  );
+  await page.route(/\/_app\/remote\/[^/]+\/getTrailData$/, async (route) => {
+    const requestBody = route.request().postDataJSON() as {
+      payload?: unknown;
+    };
+    if (typeof requestBody.payload !== "string") {
+      throw new Error("getTrailData request is missing its payload");
+    }
+
+    const [trailId] = JSON.parse(
+      Buffer.from(requestBody.payload, "base64url").toString("utf8"),
+    ) as unknown[];
+    if (trailId !== rallyTrail.id) {
+      throw new Error(`Unexpected rally trail ID: ${String(trailId)}`);
+    }
+
+    await route.fulfill({
+      json: {
+        type: "result",
+        data: stringify({
+          _: {
+            pois: rallyPois,
+            directions: [],
+            reverseDirections: [],
+          },
+        }),
+      },
+    });
+  });
+  await page.route("https://tile.openstreetmap.org/**", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.route("**/api/auth/get-session", (route) =>
+    route.fulfill({
+      json: { session: null, user: null },
+      headers: {
+        "access-control-allow-origin": "http://127.0.0.1:5174",
+        "access-control-allow-credentials": "true",
+      },
+    }),
+  );
+  await page.goto("/wanderwege");
+
+  const trailList = page.getByRole("region", {
+    name: "Gefilterte Wanderwege",
+  });
+  const cards = trailList.locator(".trail-card");
+  await expect(cards).toHaveCount(fixtures.length - 1);
+  await expect(
+    trailList.getByRole("button", {
+      name: `${rallyTrail.title} auf der Karte anzeigen`,
+      exact: true,
+    }),
+  ).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Menü öffnen" }).click();
+  await page.getByRole("button", { name: "Wanderwege" }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(
+    trailList.getByRole("button", {
+      name: `${rallyTrail.title} auf der Karte anzeigen`,
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.locator(".trail-display__map-button").click();
+
+  await page.getByRole("button", { name: "Menü öffnen" }).click();
+  await expect(page.getByRole("button", { name: "Rally Modus" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Menü schließen" }).click();
+
+  const mapContainer = page.locator(".map-container");
+  await expect(
+    mapContainer.getByRole("button", { name: "Umkehren" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Drucken" })).toHaveCount(0);
+  await expect(
+    mapContainer.locator(".leaflet-marker-icon.my-custom-pin"),
+  ).toHaveCount(isMobile ? 2 : 3);
+
+  const firstPoiMarker = mapContainer.locator(
+    `.leaflet-marker-icon.my-custom-pin:has([id="${rallyPois[0].id}"])`,
+  );
+  const popup = page.getByRole("dialog");
+  if (!isMobile) {
+    await expect(popup.locator(".trail-popup__title")).toHaveText(
+      rallyTrail.title,
+    );
+    await popup.getByRole("button", { name: /Zu Sehenswürdigkeit/ }).click();
+    await expect(popup.locator(".trail-popup__title")).toHaveText(
+      rallyPois[0].title,
+    );
+    await expect(
+      popup.getByRole("button", { name: "vorherige" }),
+    ).toHaveCount(0);
+    return;
+  }
+
+  await expect(popup.locator(".trail-popup__title")).toHaveText(
+    rallyPois[0].title,
+  );
+  await expect(
+    popup.getByRole("button", { name: "vorherige" }),
+  ).toHaveCount(0);
+  await popup.getByRole("button", { name: "Frage beantworten" }).click();
+  await popup.locator('input[type="radio"]').nth(0).check();
+  await popup.getByRole("button", { name: "Antworten" }).click();
+  await expect(page.getByRole("status")).toHaveText("Falsche Antwort!");
+  await expect(popup).toHaveCount(0);
+
+  await mapContainer.getByRole("button", { name: "Minimize legend" }).click();
+  await firstPoiMarker.click();
+  await popup.getByRole("button", { name: "Frage beantworten" }).click();
+  await popup.locator('input[type="radio"]').nth(1).check();
+  await popup.getByRole("button", { name: "Antworten" }).click();
+  await expect(page.getByRole("status")).toHaveText("Richtige Antwort!");
+  await expect(popup).toHaveCount(0);
+  await expect(
+    mapContainer.locator(
+      `.leaflet-marker-icon.my-custom-pin:has([id="${rallyPois[1].id}"])`,
+    ),
+  ).toBeVisible();
+  await expect(firstPoiMarker).toHaveCount(0);
+
+  await mapContainer
+    .getByRole("button", { name: "Zur Liste wechseln" })
+    .click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole("button", { name: "Menü öffnen" }).click();
+  await page.getByRole("button", { name: "Rally Modus" }).click();
+  await expect(cards).toHaveCount(fixtures.length - 1);
+  await page.getByRole("button", { name: "Menü öffnen" }).click();
+  await page.getByRole("button", { name: "Wanderwege" }).click();
+  await expect(cards).toHaveCount(1);
+  await page.locator(".trail-display__map-button").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog").locator(".trail-popup__title")).toHaveText(
+    rallyPois[1].title,
+  );
+});

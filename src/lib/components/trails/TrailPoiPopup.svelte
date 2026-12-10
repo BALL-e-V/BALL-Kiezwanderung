@@ -15,20 +15,44 @@
     poiCount = 0,
     highlightImageMarker,
     showGalery,
+    isRallyMode = false,
+    rallyQuestion = null,
+    onSubmitRallyAnswer,
   }: TrailPoiPopupProps = $props();
 
   let position = $state({ x: 24, y: 24 });
   let dragOffset = $state({ x: 0, y: 0 });
   let isDragging = $state(false);
   let isImageLoading = $state(true);
+  let showRallyQuestion = $state(false);
+  let selectedRallyAnswer = $state<number | null>(null);
 
-
-
-  let hasImages = $derived(imageUrls.length > 0);
-  let hasMultipleImages = $derived(imageUrls.length > 1);
+  let hasImages = $derived(imageUrls.some(Boolean));
+  let hasMultipleImages = $derived(imageUrls.filter(Boolean).length > 1);
   let activeImage = $derived(imageUrls[activePoiIndex]);
   let popupTitle = $derived(length > 0 ? `${title} · ${length} km` : title);
-  let showPoiNavigation = $derived.by(() => isPoiSelection && poiCount > 1);
+  let showPoiNavigation = $derived.by(
+    () => isPoiSelection && poiCount > 1 && !isRallyMode,
+  );
+  let canAnswerRallyQuestion = $derived.by(() => {
+    if (!rallyQuestion) return false;
+    if (rallyQuestion.questionType === "slider") {
+      const [minimum, maximum, step] = rallyQuestion.answerOptions.map(Number);
+      return (
+        rallyQuestion.answerOptions.length >= 3 &&
+        rallyQuestion.answerOptions.slice(0, 3).every((option) => option.trim()) &&
+        Number.isFinite(minimum) &&
+        Number.isFinite(maximum) &&
+        Number.isFinite(step) &&
+        minimum < maximum &&
+        step > 0
+      );
+    }
+    return (
+      rallyQuestion.answerOptions.length > 0 &&
+      rallyQuestion.answerOptions.some((option) => option.trim())
+    );
+  });
   let separateImageAndDescription = $derived.by(
     () => !showPoiNavigation && hasImages && !hasMultipleImages,
   );
@@ -64,12 +88,31 @@
     isDragging = false;
   }
 
+  function openRallyQuestion() {
+    if (!rallyQuestion || !canAnswerRallyQuestion) return;
+    selectedRallyAnswer =
+      rallyQuestion.questionType === "slider"
+        ? Number(rallyQuestion.answerOptions[0])
+        : rallyQuestion.questionType === "select"
+          ? 0
+          : null;
+    showRallyQuestion = true;
+  }
+
+  function submitRallyAnswer() {
+    if (selectedRallyAnswer === null) return;
+    onSubmitRallyAnswer?.(selectedRallyAnswer);
+  }
+
   function showPreviousImage() {
     if (!imageUrls.length) {
       return;
     }
     const previous = activePoiIndex;
-    while(imageUrls[activePoiIndex=(activePoiIndex - 1 + imageUrls.length) % imageUrls.length]==="") 
+    for (let offset = 0; offset < imageUrls.length; offset++) {
+      activePoiIndex = (activePoiIndex - 1 + imageUrls.length) % imageUrls.length;
+      if (imageUrls[activePoiIndex]) break;
+    }
     isImageLoading = true;
     highlightImageMarker(activePoiIndex, previous);
   }
@@ -79,7 +122,10 @@
       return;
     }
     const previous = activePoiIndex;
-    while(imageUrls[activePoiIndex=(activePoiIndex + 1) % imageUrls.length]==="")
+    for (let offset = 0; offset < imageUrls.length; offset++) {
+      activePoiIndex = (activePoiIndex + 1) % imageUrls.length;
+      if (imageUrls[activePoiIndex]) break;
+    }
     isImageLoading = true;
     highlightImageMarker(activePoiIndex, previous);
   }
@@ -112,7 +158,52 @@
     </button>
   </div>
 
-  {#if hasImages}
+  {#if showRallyQuestion && rallyQuestion}
+    <div class="trail-popup__question" aria-label="Rallyfrage">
+      <p class="trail-popup__question-text">{rallyQuestion.questionText}</p>
+      {#if rallyQuestion.questionType === "radio"}
+        {#each rallyQuestion.answerOptions as option, index}
+          <label class="trail-popup__answer-option">
+            <input
+              type="radio"
+              name="rally-answer"
+              bind:group={selectedRallyAnswer}
+              value={index}
+            />
+            {option}
+          </label>
+        {/each}
+      {:else if rallyQuestion.questionType === "select"}
+        <label class="trail-popup__answer-select">
+          Antwort
+          <select bind:value={selectedRallyAnswer}>
+            {#each rallyQuestion.answerOptions as option, index}
+              <option value={index}>{option}</option>
+            {/each}
+          </select>
+        </label>
+      {:else}
+        <label class="trail-popup__answer-slider">
+          <span>{selectedRallyAnswer}</span>
+          <input
+            type="range"
+            min={Number(rallyQuestion.answerOptions[0])}
+            max={Number(rallyQuestion.answerOptions[1])}
+            step={Number(rallyQuestion.answerOptions[2])}
+            bind:value={selectedRallyAnswer}
+          />
+        </label>
+      {/if}
+      <button
+        class="trail-popup__answer-submit"
+        type="button"
+        disabled={!canAnswerRallyQuestion || selectedRallyAnswer === null}
+        onclick={submitRallyAnswer}
+      >
+        Antworten
+      </button>
+    </div>
+  {:else if hasImages}
     {#if !isPoiSelection}
       <div class="trail-popup__media">
         <div class="trail-popup__image-container">
@@ -177,6 +268,17 @@
         />
       </div>
     {/if}
+  {/if}
+
+  {#if isRallyMode && isPoiSelection && rallyQuestion}
+    <button
+      class="trail-popup__question-toggle"
+      type="button"
+      onclick={openRallyQuestion}
+      disabled={!canAnswerRallyQuestion}
+    >
+      Frage beantworten
+    </button>
   {/if}
 
   {#if showPoiNavigation}
@@ -423,6 +525,60 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+  }
+
+  .trail-popup__question {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.9rem 1rem;
+    overflow-y: auto;
+  }
+
+  .trail-popup__question-text {
+    margin: 0;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+
+  .trail-popup__answer-option,
+  .trail-popup__answer-select,
+  .trail-popup__answer-slider {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .trail-popup__answer-slider {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .trail-popup__answer-select select,
+  .trail-popup__answer-slider input {
+    width: 100%;
+  }
+
+  .trail-popup__question-toggle,
+  .trail-popup__answer-submit {
+    margin: 0.7rem 0.9rem;
+    padding: 0.6rem 0.8rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: #176b87;
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .trail-popup__answer-submit {
+    margin: 0;
+  }
+
+  .trail-popup__question-toggle:disabled,
+  .trail-popup__answer-submit:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .trail-popup--image-separated .trail-popup__content {

@@ -2,7 +2,7 @@ import { command } from "$app/server";
 import * as v from "valibot";
 import { hikingTrails, trailsToPoi, poi } from '$lib/server/db/trails.schema';
 import { db } from "$lib/server/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 
 
 
@@ -24,13 +24,18 @@ export const initialLoadTrails = command(
             startLng:hikingTrails.startLng,
             endLat:hikingTrails.endLat,
             endLng:hikingTrails.endLng,
+            published:hikingTrails.published,
+            publishedRally:hikingTrails.publishedRalley,
         };
 
         const trails = await db.select({
             ...trailFields,
             trail:hikingTrails.trail,
         }).from(hikingTrails)
-            .where(eq(hikingTrails.published, true))
+            .where(or(
+                eq(hikingTrails.published, true),
+                eq(hikingTrails.publishedRalley, true),
+            ))
             .leftJoin(poi, eq(poi.id, hikingTrails.primaryPoi));
 
         const trailIds = trails.map((trail) => trail.id);
@@ -85,6 +90,11 @@ export const getTrailData = command(v.string(), async (trailId) => {
         id: poi.id,
         position1: trailsToPoi.position1,
         position2: trailsToPoi.position2,
+        questionType: trailsToPoi.questionType,
+        questionText: trailsToPoi.questionText,
+        answerOptions: trailsToPoi.answerOptions,
+        answer: trailsToPoi.answer,
+        connectedMarker: trailsToPoi.connectedMarker,
         directions: hikingTrails.directions,
         reverseDirections: hikingTrails.reverseDirections,
     })
@@ -93,7 +103,10 @@ export const getTrailData = command(v.string(), async (trailId) => {
         .leftJoin(poi, eq(trailsToPoi.poiId, poi.id))
         .where(and(
             eq(hikingTrails.id, trailId),
-            eq(hikingTrails.published, true),
+            or(
+                eq(hikingTrails.published, true),
+                eq(hikingTrails.publishedRalley, true),
+            ),
         ));
 
     const trail = rows[0];

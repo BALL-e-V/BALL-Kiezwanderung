@@ -73,6 +73,7 @@ export const saveTrailPoiRelation = command(
       poiId: v.string(),
       position1: v.number(),
       position2: v.number(),
+      connectedMarker: v.number(),
     }),
   ),
   async (data) => {
@@ -84,6 +85,7 @@ export const saveTrailPoiRelation = command(
         poiId: item.poiId,
         position1: item.position1,
         position2: item.position2,
+        connectedMarker: item.connectedMarker,
       };
     });
 

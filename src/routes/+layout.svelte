@@ -26,13 +26,18 @@
   let isMenuOpen = $state(false);
   let isTrailFocused = $state(false);
   let isNavigationOptionsOpen = $state(false);
+  let isRallyMode = $state(false);
+  let isTrailListDisplayed = $state(true);
   let navigationInstructions = $state(false);
   let navigationDistances = $state(false);
   let navigationTracking = $state(false);
   let longPressTimer: number | null = null;
   let suppressNextClick = false;
   let topbar: HTMLElement | null = null;
-  let isWanderwegePage = $derived($page.url.pathname === "/wanderwege");
+  let isWanderwegePage = $derived.by(
+    () =>
+      $page.url.pathname.toLowerCase().replace(/\/+$/, "") === "/wanderwege",
+  );
   let isTrailMakingPage = $derived(
     $page.url.pathname === "/wanderwegErstellen",
   );
@@ -40,6 +45,17 @@
   let wanderwegeSearchTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
+    const sendRallyMode = () => {
+      window.dispatchEvent(
+        new CustomEvent("wanderwege-rally-mode-change", {
+          detail: isRallyMode,
+        }),
+      );
+    };
+    const requestRallyMode = () => sendRallyMode();
+    const syncTrailListDisplay = (event: Event) => {
+      isTrailListDisplayed = (event as CustomEvent<boolean>).detail;
+    };
     const syncTrailFocus = (event: Event) => {
       isTrailFocused = (event as CustomEvent<boolean>).detail;
       if (!isTrailFocused) {
@@ -61,6 +77,11 @@
       wanderwegeSearchQuery = "";
     };
     window.addEventListener("wanderwege-trail-focus", syncTrailFocus);
+    window.addEventListener("wanderwege-request-rally-mode", requestRallyMode);
+    window.addEventListener(
+      "wanderwege-trail-list-display",
+      syncTrailListDisplay,
+    );
     window.addEventListener(
       "wanderwege-navigation-tracking-state",
       syncNavigationTracking,
@@ -72,6 +93,14 @@
     void mountHandler();
     return () => {
       window.removeEventListener("wanderwege-trail-focus", syncTrailFocus);
+      window.removeEventListener(
+        "wanderwege-request-rally-mode",
+        requestRallyMode,
+      );
+      window.removeEventListener(
+        "wanderwege-trail-list-display",
+        syncTrailListDisplay,
+      );
       window.removeEventListener(
         "wanderwege-navigation-tracking-state",
         syncNavigationTracking,
@@ -222,6 +251,9 @@
     isMenuOpen = !isMenuOpen;
     if (isMenuOpen) {
       clearLongPress();
+      window.dispatchEvent(
+        new CustomEvent("wanderwege-request-trail-list-display"),
+      );
     }
   }
 
@@ -283,6 +315,16 @@
 
   function toggleWanderwegeSearch() {
     window.dispatchEvent(new CustomEvent("toggle-wanderwege-search"));
+  }
+
+  function toggleRallyMode() {
+    isRallyMode = !isRallyMode;
+    window.dispatchEvent(
+      new CustomEvent("wanderwege-rally-mode-change", {
+        detail: isRallyMode,
+      }),
+    );
+    isMenuOpen = false;
   }
 
   function updateWanderwegeSearch() {
@@ -397,6 +439,19 @@
     {#if isMenuOpen}
       <div class="header-panel dropdown" id="main-menu">
         {#if isWanderwegePage || isTrailMakingPage}
+          {#if isWanderwegePage && isTrailListDisplayed}
+            <button
+              type="button"
+              class="button secondary"
+              aria-pressed={isRallyMode}
+              onclick={(event) => {
+                event.stopPropagation();
+                toggleRallyMode();
+              }}
+            >
+              {isRallyMode ? "Rally Modus" : "Wanderwege"}
+            </button>
+          {/if}
           {#if isMobileDevice}
             <button
               type="button"
@@ -462,7 +517,7 @@
               </button>
             </div>
           {/if}
-          {#if isWanderwegePage && isTrailFocused && isDesktopDevice}
+          {#if isWanderwegePage && isTrailFocused && isDesktopDevice && !isRallyMode}
             <button
               type="button"
               class="button primary"

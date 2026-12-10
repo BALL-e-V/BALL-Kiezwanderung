@@ -36,7 +36,6 @@
     confirmDeleteTrail: () => void;
     newTrail: () => void;
     trailFromDB: (id: string) => void;
-    handleRallySwitch: () => void;
   }
 
   let {

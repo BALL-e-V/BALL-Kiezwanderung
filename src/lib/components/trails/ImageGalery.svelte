@@ -9,6 +9,7 @@
     poiTitles = [],
     currentSlideItem = 0,
     closeGalery,
+    showNavigation = true,
   }: ImageGaleryProps = $props();
 
   let flyX = $state(-500);
@@ -16,21 +17,20 @@
   const swipeThreshold = 50;
 
   const nextImage = () => {
+    if (imageUrls.length < 2) return;
     flyX = -500;
-    while (
-      imageUrls[
-        (currentSlideItem = (currentSlideItem + 1) % imageUrls.length)
-      ] === ""
-    );
+    for (let offset = 0; offset < imageUrls.length; offset++) {
+      currentSlideItem = (currentSlideItem + 1) % imageUrls.length;
+      if (imageUrls[currentSlideItem]) break;
+    }
   };
   const prevImage = () => {
+    if (imageUrls.length < 2) return;
     flyX = 500;
-    while (
-      imageUrls[
-        (currentSlideItem =
-          (currentSlideItem - 1 + imageUrls.length) % imageUrls.length)
-      ] === ""
-    );
+    for (let offset = 0; offset < imageUrls.length; offset++) {
+      currentSlideItem = (currentSlideItem - 1 + imageUrls.length) % imageUrls.length;
+      if (imageUrls[currentSlideItem]) break;
+    }
   };
 
   function handleKeydown(event: KeyboardEvent) {
@@ -114,22 +114,24 @@
     />
   {/each}
   <p class="image-label">{poiTitles[currentSlideItem]}</p>
-  <button
-    class="btn"
-    id="previous-image"
-    onpointerdown={(e) => {
-      e.stopPropagation();
-      prevImage();
-    }}>{"<"}</button
-  >
-  <button
-    class="btn"
-    id="next-image"
-    onpointerdown={(e) => {
-      e.stopPropagation();
-      nextImage();
-    }}>{">"}</button
-  >
+  {#if showNavigation && imageUrls.filter(Boolean).length > 1}
+    <button
+      class="btn"
+      id="previous-image"
+      onpointerdown={(e) => {
+        e.stopPropagation();
+        prevImage();
+      }}>{"<"}</button
+    >
+    <button
+      class="btn"
+      id="next-image"
+      onpointerdown={(e) => {
+        e.stopPropagation();
+        nextImage();
+      }}>{">"}</button
+    >
+  {/if}
 </section>
 
 <style>

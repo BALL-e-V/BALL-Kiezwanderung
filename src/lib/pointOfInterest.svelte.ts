@@ -1,9 +1,9 @@
 import { Marker, LatLng, Map, Polyline } from "leaflet";
 import { iconmaker } from "./util";
 import { wanderwegErstellenConfig } from "./config";
+import type { RallyQuestionType } from "$lib/components/trails/types";
 
 const { colors, sizes } = wanderwegErstellenConfig;
-type questionType = "radio" | "slider" | "select";
 
 export class pointOfInterest {
   //caption
@@ -24,11 +24,11 @@ export class pointOfInterest {
   editor = "";
   created = new Date(Date.now());
   edited = new Date(Date.now());
-  questionType: questionType = $state("radio");
+  questionType: RallyQuestionType = $state("radio");
   questionText = $state("");
   answerOptions: string[] = $state([]);
   answer = $state(0) as number;
-  connectedMarker = 0;
+  connectedMarker = $state(0);
   markerConnectionLine = new Polyline([[0, 0]]);
   trailConnections: { id: string | null; title: string | null }[] = [];
 
@@ -86,7 +86,7 @@ export class pointOfInterest {
       latlng,
       trailMarkers[this.connectedMarker].getLatLng(),
     ]);
-    if (distance > 50) {
+    if (distance > 100) {
       this.markerConnectionLine.setStyle({ color: "red" });
     } else {
       this.markerConnectionLine.setStyle({ color: "black" });
@@ -105,7 +105,6 @@ export class pointOfInterest {
       questionText: this.questionText,
       answerOptions: answerOptions,
       answer: this.answer,
-      connectedMarker: this.connectedMarker,
     };
   }
 
