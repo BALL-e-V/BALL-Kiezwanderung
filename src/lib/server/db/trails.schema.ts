@@ -83,7 +83,6 @@ export const trailsToPoi = mysqlTable(
     questionText: text(),
     answerOptions: json(),
     answer: float(),
-    connectedMarker: smallint(),
   },
   (t) => [primaryKey({ columns: [t.trailId, t.poiId] })],
 );

@@ -94,7 +94,6 @@ export const getTrailData = command(v.string(), async (trailId) => {
         questionText: trailsToPoi.questionText,
         answerOptions: trailsToPoi.answerOptions,
         answer: trailsToPoi.answer,
-        connectedMarker: trailsToPoi.connectedMarker,
         directions: hikingTrails.directions,
         reverseDirections: hikingTrails.reverseDirections,
     })

@@ -304,7 +304,6 @@ export const getTrailPois = command(v.string(), async (trailId) => {
         questionText: trailsToPoi.questionText,
         answerOptions: trailsToPoi.answerOptions,
         answer: trailsToPoi.answer,
-        connectedMarker: trailsToPoi.connectedMarker,
       })
       .from(trailsToPoi)
       .leftJoin(poi, eq(trailsToPoi.poiId, poi.id))

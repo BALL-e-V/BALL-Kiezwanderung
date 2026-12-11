@@ -19,6 +19,7 @@ export const colors = {
   movableMarker: "blue",
   editing: "orange",
   poi: "yellow",
+  poiConnectionLine: "black",
   directionValidation: "red",
   buildTrail: "black",
   path: "#3388ff",

@@ -26,6 +26,7 @@
     foreignModeSwap: () => void;
     foreignPoiAreaSelect: () => void;
     poiNearTrail: () => void;
+    loadOrphanedPoi: () => void;
     keepForeignPoi: boolean;
     addPoiToTrail: () => void;
     disableSave: boolean;
@@ -54,6 +55,7 @@
     foreignModeSwap,
     foreignPoiAreaSelect,
     poiNearTrail,
+    loadOrphanedPoi,
     keepForeignPoi = $bindable(false),
     addPoiToTrail,
     disableSave,
@@ -581,6 +583,13 @@
       onpointerdown={foreignPoiAreaSelect}
     >
       Berich zum Importieren von Sehenswürdigkeiten auswählen
+    </button>
+    <button
+      type="button"
+      class="button secondary"
+      onpointerdown={loadOrphanedPoi}
+    >
+      Verwaiste Sehenswürdikeiten laden.
     </button>
   {/if}
 

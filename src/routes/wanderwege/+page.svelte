@@ -183,11 +183,7 @@
   });
 
   function sortTrailPois(trail: FilteredTrail, pois: pointOfInterest[]) {
-    pois.sort((a, b) =>
-      isRallyMode && trail.data.publishedRally
-        ? a.connectedMarker - b.connectedMarker || compareTrailPosition(a, b)
-        : compareTrailPosition(a, b),
-    );
+    pois.sort(compareTrailPosition);
   }
 
   //count of trails that have been displayed for color selection
@@ -485,20 +481,49 @@
     const pois = poisByTrailId.get(trail.data.id) ?? [];
     if (pois.length === 0) return segments;
 
-    let firstSegment = 0;
-    let lastSegment = pois[0].connectedMarker;
+    let firstPosition = [0, 0];
+    let lastPosition = pois[0].trailPosition;
     if (isMobileDevice && isFocused) {
       if (trail.data.rallyProgress >= pois.length) return segments;
-      lastSegment = pois[trail.data.rallyProgress].connectedMarker;
-      if (trail.data.rallyProgress > 0) {
-        firstSegment =
-          pois[trail.data.rallyProgress - 1].connectedMarker;
-      }
+      firstPosition =
+        trail.data.rallyProgress > 0
+          ? pois[trail.data.rallyProgress - 1].trailPosition
+          : [0, 0];
+      lastPosition = pois[trail.data.rallyProgress].trailPosition;
     }
 
-    const start = Math.max(0, firstSegment);
-    const end = Math.min(segments.length, lastSegment);
-    return segments.slice(start, end);
+    const firstSegment = Math.max(
+      0,
+      Math.min(segments.length - 1, firstPosition[0]),
+    );
+    const lastSegment = Math.max(
+      0,
+      Math.min(segments.length - 1, lastPosition[0]),
+    );
+    const slicedSegments = segments.slice(firstSegment, lastSegment + 1);
+    if (slicedSegments.length === 0) return [];
+
+    const firstCoordinate = Math.max(
+      0,
+      Math.min(
+        slicedSegments[0].length - 1,
+        firstPosition[1],
+      ),
+    );
+    const lastCoordinate = Math.max(
+      0,
+      Math.min(
+        slicedSegments[slicedSegments.length - 1].length - 1,
+        lastPosition[1],
+      ),
+    );
+    slicedSegments[0] = slicedSegments[0].slice(firstCoordinate);
+    slicedSegments[slicedSegments.length - 1] =
+      slicedSegments[slicedSegments.length - 1].slice(
+        0,
+        lastCoordinate + 1,
+      );
+    return slicedSegments;
   }
 
   function syncRallyPresentation(trail: FilteredTrail, isFocused: boolean) {
@@ -702,7 +727,6 @@
           typeof poi.answer === "number" && Number.isFinite(poi.answer)
             ? poi.answer
             : Number.NaN;
-        poiInstance.connectedMarker = Number(poi.connectedMarker ?? 0);
         //enable interacticity for the pois
         markerHoverSwitch(poiInstance, "on");
         markerDownSwitch(poiInstance, "on");

@@ -27,8 +27,7 @@ export class pointOfInterest {
   questionType: RallyQuestionType = $state("radio");
   questionText = $state("");
   answerOptions: string[] = $state([]);
-  answer = $state(0) as number;
-  connectedMarker = $state(0);
+  answer = $state(NaN) as number;
   markerConnectionLine = new Polyline([[0, 0]]);
   trailConnections: { id: string | null; title: string | null }[] = [];
 
@@ -67,32 +66,24 @@ export class pointOfInterest {
         }
       }
     }
+    this.connectToTrailPosition(trail);
   }
   //adding a poi in the list in its correct position accoding to its position on the trail
 
-  findClosestWaypopint(trailMarkers: Marker[]) {
-    let distance = 1000;
-    let latlng = { lat: this.lat, lng: this.lng };
-
-    trailMarkers.forEach((m, i) => {
-      const markerDistance = m.getLatLng().distanceTo(latlng);
-      if (markerDistance < distance) {
-        distance = markerDistance;
-        this.connectedMarker = i;
-      }
-    });
+  connectToTrailPosition(trail: Polyline[]) {
+    const trailLatlngs = trail[this.trailPosition[0]]?.getLatLngs() as
+      | LatLng[]
+      | undefined;
+    const trailLatlng = trailLatlngs?.[this.trailPosition[1]];
+    if (!trailLatlng) return;
 
     this.markerConnectionLine.setLatLngs([
-      latlng,
-      trailMarkers[this.connectedMarker].getLatLng(),
+      this.marker.getLatLng(),
+      trailLatlng,
     ]);
-    if (distance > 100) {
-      this.markerConnectionLine.setStyle({ color: "red" });
-    } else {
-      this.markerConnectionLine.setStyle({ color: "black" });
-    }
+    this.markerConnectionLine.setStyle({ color: colors.poiConnectionLine });
 
-    return distance;
+    return;
   }
 
   getQuestionData() {
@@ -109,8 +100,8 @@ export class pointOfInterest {
   }
 
   destroy() {
-    this.marker.remove();
     this.marker.off("click").off("dragend").off("contextmenu");
+    this.marker.remove();
     this.marker = null as any;
     this.markerConnectionLine.remove();
     this.markerConnectionLine = null as any;

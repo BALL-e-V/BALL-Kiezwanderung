@@ -4,7 +4,14 @@ import { poi, trailsToPoi, hikingTrails } from "$lib/server/db/trails.schema";
 import { user } from "$lib/server/db/auth.schema";
 import { db } from "$lib/server/db";
 import { aliasedTable } from "drizzle-orm";
-import { and, eq, gte, lte, or } from "drizzle-orm/sql/expressions/conditions";
+import {
+  and,
+  eq,
+  gte,
+  isNull,
+  lte,
+  or,
+} from "drizzle-orm/sql/expressions/conditions";
 import { sql } from "drizzle-orm/sql/sql";
 import { getStorageProvider } from "$lib/server/blob-storage";
 import { ensureAccess, getAuthenticatedUser } from "$lib/authorization";
@@ -73,7 +80,6 @@ export const saveTrailPoiRelation = command(
       poiId: v.string(),
       position1: v.number(),
       position2: v.number(),
-      connectedMarker: v.number(),
     }),
   ),
   async (data) => {
@@ -85,7 +91,6 @@ export const saveTrailPoiRelation = command(
         poiId: item.poiId,
         position1: item.position1,
         position2: item.position2,
-        connectedMarker: item.connectedMarker,
       };
     });
 
@@ -116,7 +121,6 @@ export const saveRalleyQuestions = command(
       questionText: v.string(),
       answerOptions: v.array(v.string()),
       answer: v.number(),
-      connectedMarker: v.number(),
     }),
   ),
   async (data) => {
@@ -131,7 +135,6 @@ export const saveRalleyQuestions = command(
         questionText: item.questionText,
         answerOptions: item.answerOptions,
         answer: item.answer,
-        connectedMarker: item.connectedMarker,
       };
     });
 
@@ -147,7 +150,6 @@ export const saveRalleyQuestions = command(
             questionText: sql`values(questionText)`,
             answerOptions: sql`values(answerOptions)`,
             answer: sql`values(answer)`,
-            connectedMarker: sql`values(connectedMarker)`,
           },
         });
     } catch (error) {
@@ -330,5 +332,43 @@ export const loadForeignPoi = command(
     }
 
     return Array.from(foreignPois.values());
+  },
+);
+
+export const loadOrphanedPoi = command(
+  v.object({
+    north: v.number(),
+    south: v.number(),
+    west: v.number(),
+    east: v.number(),
+  }),
+  async (bounds) => {
+    ensureAccess(getAuthenticatedUser(), "trailMaking");
+
+    const rows = await db
+      .select({
+        poi,
+        author: user.name,
+        editor: editor.name,
+      })
+      .from(poi)
+      .leftJoin(trailsToPoi, eq(trailsToPoi.poiId, poi.id))
+      .leftJoin(user, eq(user.id, poi.author))
+      .leftJoin(editor, eq(editor.id, poi.editor))
+      .where(
+        and(
+          gte(poi.latitude, bounds.south),
+          lte(poi.latitude, bounds.north),
+          gte(poi.longitude, bounds.west),
+          lte(poi.longitude, bounds.east),
+          isNull(trailsToPoi.poiId),
+        ),
+      );
+
+    return rows.map((row) => ({
+      ...row.poi,
+      author: row.author,
+      editor: row.editor,
+    }));
   },
 );

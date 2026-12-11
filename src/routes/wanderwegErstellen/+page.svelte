@@ -22,6 +22,7 @@
     setPrimaryPoi,
     deletePoi,
     loadForeignPoi,
+    loadOrphanedPoi,
   } from "./poiDB.remote";
   import {
     iconmaker,
@@ -117,7 +118,6 @@
     questionText: string;
     answerOptions: string[];
     answer: number;
-    connectedMarker: number;
   };
 
   //mark te location where validating the direction failed
@@ -624,10 +624,6 @@
           editorSwap();
         }
 
-        poiList.forEach((p) => {
-          p.findClosestWaypopint(trailMarkers);
-        });
-
         try {
           const response = await getPath([
             latlngsToDataobject([prevLatLng, latlng]),
@@ -689,11 +685,11 @@
 
       if (trail.length > 0) {
         newPoi.positionInTrail(trail);
+        newPoi.markerConnectionLine.addTo(map);
         poiList.push(newPoi);
         poiList.sort(compareTrailPosition);
         heroPoi = poiList.findIndex((p) => p === newPoi);
 
-        newPoi.findClosestWaypopint(trailMarkers);
         newPoi.markerConnectionLine.addTo(map);
       } else {
         poiList.push(newPoi);
@@ -757,8 +753,6 @@
       return;
     }
 
-    poiList.forEach((p) => p.findClosestWaypopint(trailMarkers));
-
     try {
       const coords = await getUserGPSLocation();
       const latlng = new LatLng(coords.lat, coords.lng);
@@ -796,7 +790,9 @@
     poiPositionUpdate = true;
     if (trail.length > 0) {
       poiList[poiList.length - 1].positionInTrail(trail);
+
       const newPoi = poiList[poiList.length - 1];
+      newPoi.markerConnectionLine.addTo(map);
       poiList.sort(compareTrailPosition);
       heroPoi = poiList.findIndex((p) => p === newPoi);
     } else {
@@ -804,7 +800,6 @@
       heroPoi = poiList.length - 1;
     }
 
-    poiList[heroPoi].findClosestWaypopint(trailMarkers);
     poiList[heroPoi].markerConnectionLine.addTo(map);
 
     showPoiEditor = true;
@@ -846,7 +841,6 @@
           poiList[heroPoi].lng = Number(e.target.getLatLng.lng);
           if (trail.length > 0) {
             const id = poiList[heroPoi].id;
-            poiList[heroPoi].positionInTrail(trail);
             poiList.sort(compareTrailPosition);
             heroPoi = poiList.findIndex((p) => p.id == id);
           }
@@ -1028,6 +1022,7 @@
     poiList.push(foreignPoi[heroPoi]);
     foreignPoi.splice(heroPoi, 1);
     poiList[poiList.length - 1].positionInTrail(trail);
+    poiList[poiList.length - 1].markerConnectionLine.addTo(map);
     poiRelationtoDB([poiList[poiList.length - 1]]);
     poiList.sort(compareTrailPosition);
     heroPoi = -1;
@@ -1113,7 +1108,9 @@
   }
 
   function addForeignPoiData(
-    response: Awaited<ReturnType<typeof loadForeignPoi>>,
+    response:
+      | Awaited<ReturnType<typeof loadForeignPoi>>
+      | Awaited<ReturnType<typeof loadOrphanedPoi>>,
   ) {
     response.forEach((poiData) => {
       if (
@@ -1138,7 +1135,13 @@
       poi.editor = poiData.editor ?? "gelöschter User";
       poi.created = poiData.created;
       poi.edited = poiData.updated ?? poiData.created;
-      poi.trailConnections = poiData.trailConnections;
+      poi.trailConnections =
+        "trailConnections" in poiData
+          ? (poiData.trailConnections as {
+              id: string | null;
+              title: string | null;
+            }[])
+          : [];
       poi.marker
         .setIcon(iconmaker({ color: colors.poi, size: sizes.poi }))
         .addTo(map)
@@ -1146,6 +1149,30 @@
         .on("contextmenu", (event) => rightClickContextMenu(event));
       foreignPoi.push(poi);
     });
+  }
+
+  async function loadOrphanedPois() {
+    const bounds = map.getBounds();
+
+    try {
+      const response = await loadOrphanedPoi({
+        north: bounds.getNorth(),
+        south: bounds.getSouth(),
+        east: bounds.getEast(),
+        west: bounds.getWest(),
+      });
+
+      if (!keepForeignPoi) {
+        clearForeignPoi();
+      }
+
+      addForeignPoiData(response);
+    } catch (err) {
+      console.log("loadOrphanedPois failed:", err);
+      showFailureTooltip(
+        "Verwaiste Sehenswürdigkeiten konnten nicht geladen werden",
+      );
+    }
   }
 
   async function poiNearTrail() {
@@ -1208,12 +1235,9 @@
       if (trail.length > 0) {
         poiList[heroPoi].positionInTrail(trail);
         const id = poiList[heroPoi].id;
-        poiList[heroPoi].positionInTrail(trail);
         poiList.sort(compareTrailPosition);
         heroPoi = poiList.findIndex((p) => p.id == id);
       }
-
-      poiList[heroPoi].findClosestWaypopint(trailMarkers);
     }
     clearInterval(waitToSave);
     waitToSave = setTimeout(
@@ -1253,8 +1277,6 @@
       }
       const trailPosition = trail.length - 2;
 
-      poiList.forEach((p) => p.findClosestWaypopint(trailMarkers));
-
       //api call for pathfinding the route
       try {
         response = await getPath([
@@ -1278,8 +1300,10 @@
         trail[trailPosition].setLatLngs(
           responseToLatlngs(response[0], trailResolution),
         );
+        poiList.forEach((p) => p.positionInTrail(trail));
         await populateTrailMarkerLocationInfo(trailMarkers[trailPosition + 1]);
       } // else discarding the response
+
       loadingTrail--;
       // we only need to initiate saving when all the loading is done, so only the last function to finish loading the trail starts the timeout
       if (loadingTrail == 0) {
@@ -1434,8 +1458,6 @@
     let previous = current - 1;
     loadingTrail++;
 
-    poiList.forEach((p) => p.findClosestWaypopint(trailMarkers));
-
     if (previous < 0) {
       //change 1 path if the start of the trail is moved and there is no previous marker
       //getting the latlngs for comparison and sending
@@ -1457,10 +1479,6 @@
         trailMarkers[current].setLatLng(previousTrailLatlngs[0]);
         loadingTrail--;
 
-        poiList.forEach((p) => {
-          p.findClosestWaypopint(trailMarkers);
-        });
-
         return;
       }
       //check if markers have been moved while we waited
@@ -1471,6 +1489,7 @@
       ) {
         // turn coordinates into latlngs and the changed part of the trail
         trail[0].setLatLngs(responseToLatlngs(response[0], trailResolution));
+        poiList.forEach((p) => p.positionInTrail(trail));
         await populateTrailMarkerLocationInfo(trailMarkers[current]);
       } // else discard the response
     } else if (next >= trailMarkers.length) {
@@ -1495,9 +1514,7 @@
         );
         loadingTrail--;
 
-        poiList.forEach((p) => {
-          p.findClosestWaypopint(trailMarkers);
-        });
+        poiList.forEach((p) => p.positionInTrail(trail));
 
         return;
       }
@@ -1540,9 +1557,7 @@
         );
         loadingTrail--;
 
-        poiList.forEach((p) => {
-          p.findClosestWaypopint(trailMarkers);
-        });
+        poiList.forEach((p) => p.positionInTrail(trail));
 
         return;
       }
@@ -1566,9 +1581,11 @@
         trail[current].setLatLngs(
           responseToLatlngs(response[1], trailResolution),
         );
+        poiList.forEach((p) => p.positionInTrail(trail));
         await populateTrailMarkerLocationInfo(trailMarkers[current]);
       } // else discarding responses
     }
+
     loadingTrail--;
     // we only need to initiate saving when all the loading is done, so only the last function to finish loading the trail starts the timeout
     if (loadingTrail == 0) {
@@ -1608,12 +1625,6 @@
       trailMarkers[0].off("dragend");
     }
 
-    poiList.forEach((p) => {
-      if (p.connectedMarker == trailMarkers.length - 1) {
-        p.findClosestWaypopint(trailMarkers);
-      }
-    });
-
     if (trail.length > 0) {
       // making sure all the related dom elements, event listeners and any object references are gone
       trail[trail.length - 1].off("contextmenu");
@@ -1621,6 +1632,11 @@
       trail[trail.length - 1] = null as any;
       trail.pop();
     }
+    poiList.forEach((p) => {
+      if (p.trailPosition[0] == trail.length) {
+        p.positionInTrail(trail);
+      }
+    });
     if (loadingTrail == 0) {
       waitToSave = setTimeout(trailToDatabase, timeToSave);
     }
@@ -1661,10 +1677,11 @@
       );
 
       poiList.forEach((p) => {
-        if (p.connectedMarker == rightClickTargetIndex) {
-          p.findClosestWaypopint(trailMarkers);
-        } else if (p.connectedMarker > rightClickTargetIndex) {
-          p.connectedMarker--;
+        if (p.trailPosition[0] == 0) {
+          p.positionInTrail(trail);
+        } else {
+          p.trailPosition[0]--;
+          p.connectToTrailPosition(trail);
         }
       });
     } else {
@@ -1682,14 +1699,6 @@
 
       let response;
 
-      poiList.forEach((p) => {
-        if (p.connectedMarker == rightClickTargetIndex) {
-          p.findClosestWaypopint(trailMarkers);
-        } else if (p.connectedMarker > rightClickTargetIndex) {
-          p.connectedMarker--;
-        }
-      });
-
       try {
         response = await getPath([
           latlngsToDataobject([startLatlng, endLatlng]),
@@ -1701,10 +1710,6 @@
         trailMarkers[rightClickTargetIndex].addTo(map);
         trail[rightClickTargetIndex].addTo(map);
         loadingTrail--;
-
-        poiList.forEach((p) => {
-          p.findClosestWaypopint(trailMarkers);
-        });
 
         return;
       }
@@ -1722,6 +1727,17 @@
         trail[rightClickTargetIndex - 1].setLatLngs(
           responseToLatlngs(response[0], trailResolution),
         );
+        poiList.forEach((p) => {
+          if (
+            p.trailPosition[0] == rightClickTargetIndex ||
+            p.trailPosition[0] == rightClickTargetIndex - 1
+          ) {
+            p.positionInTrail(trail);
+          } else if (p.trailPosition[0] > rightClickTargetIndex) {
+            p.trailPosition[0]--;
+            p.connectToTrailPosition(trail);
+          }
+        });
       } //else discarding the response
     }
     loadingTrail--;
@@ -1854,10 +1870,6 @@
       .on("contextmenu", (e) => rightClickContextMenu(e))
       .addTo(map);
 
-    poiList.forEach((p) => {
-      p.findClosestWaypopint(trailMarkers);
-    });
-
     //getting the path in 2 parts
     let part1;
     let part2;
@@ -1881,13 +1893,10 @@
       trailMarkers.splice(rightClickTargetIndex + 1, 1);
       loadingTrail--;
 
-      poiList.forEach((p) => {
-        p.findClosestWaypopint(trailMarkers);
-      });
-
       return;
     }
     //checking if markers are still in the same place
+    let update = false;
     if (
       startLatlng == trailMarkers[rightClickTargetIndex].getLatLng() &&
       midLatlng == trailMarkers[rightClickTargetIndex + 1].getLatLng()
@@ -1895,6 +1904,7 @@
       trail[rightClickTargetIndex].setLatLngs(
         responseToLatlngs(part1, trailResolution),
       );
+      update = true;
     }
     if (
       endLatlng == trailMarkers[rightClickTargetIndex + 2].getLatLng() &&
@@ -1903,10 +1913,21 @@
       trail[rightClickTargetIndex + 1].setLatLngs(
         responseToLatlngs(part2, trailResolution),
       );
+      update = true;
+    } //else discarding the response
+    if (update) {
+      poiList.forEach((p) => {
+        if (p.trailPosition[0] == rightClickTargetIndex) {
+          p.positionInTrail(trail);
+        } else if (p.trailPosition[0] > rightClickTargetIndex) {
+          p.trailPosition[0]++;
+          p.connectToTrailPosition(trail);
+        }
+      });
       await populateTrailMarkerLocationInfo(
         trailMarkers[rightClickTargetIndex + 1],
       );
-    } //else discarding the response
+    }
     loadingTrail--;
     // we only need to initiate saving when all the loading is done, so only the last function to finish loading the trail starts the timeout
     if (loadingTrail == 0) {
@@ -2100,18 +2121,7 @@
       }
     }
     if (trailData.trailUpdate && poiList.length > 0) {
-      poiList.forEach((p) => {
-        p.positionInTrail(trail);
-      });
       poiList.sort(compareTrailPosition);
-      if (isRally) {
-        waypointTooFar = [];
-        poiList.forEach((p) => {
-          if (p.findClosestWaypopint(trailMarkers) > 50) {
-            waypointTooFar.push(p.title);
-          }
-        });
-      }
       poiRelationtoDB(poiList);
     }
     directionValidationHandler(response.validationResult);
@@ -2326,7 +2336,6 @@
         poi.answerOptions = Array.isArray(p.answerOptions)
           ? p.answerOptions
           : [];
-        poi.connectedMarker = p.connectedMarker ?? 0;
         poi.answer = Math.round(Number(p.answer ?? 0));
         if (poi.questionType === "slider") {
           const answerStep = Number(poi.answerOptions[2]);
@@ -2338,21 +2347,8 @@
           iconmaker({ color: colors.inactivePoi, size: sizes.inactivePoi }),
         );
 
-        poi.markerConnectionLine
-          .setLatLngs([
-            [poi.lat, poi.lng],
-            trailMarkers[poi.connectedMarker].getLatLng(),
-          ])
-          .addTo(map);
-        if (
-          trailMarkers[poi.connectedMarker]
-            .getLatLng()
-            .distanceTo([poi.lat, poi.lng]) > 100
-        ) {
-          poi.markerConnectionLine.setStyle({ color: "red" });
-        } else {
-          poi.markerConnectionLine.setStyle({ color: "black" });
-        }
+        poi.connectToTrailPosition(trail);
+        poi.markerConnectionLine.addTo(map);
 
         poiList.push(poi);
       });
@@ -2420,7 +2416,6 @@
               poiId: poi.id,
               position1: poi.trailPosition[0],
               position2: poi.trailPosition[1],
-              connectedMarker: poi.connectedMarker,
               ...poi.getQuestionData(),
             }),
           ),
@@ -2434,7 +2429,6 @@
         poiId: string;
         position1: number;
         position2: number;
-        connectedMarker: number;
       }[] = [];
       poiInput.forEach((p) => {
         relationData.push({
@@ -2442,7 +2436,6 @@
           poiId: p.id,
           position1: p.trailPosition[0],
           position2: p.trailPosition[1],
-          connectedMarker: p.connectedMarker,
         });
       });
       try {
@@ -2951,6 +2944,7 @@
           foreignPoiAreaSwitch("on");
         }}
         {poiNearTrail}
+        loadOrphanedPoi={loadOrphanedPois}
         onRemoveRelation={deleteRelation}
         onSetPrimaryPoi={(poiId: string) => {
           primaryPoi = poiId;
